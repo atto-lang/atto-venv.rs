@@ -5,7 +5,7 @@ const MAX_BYTES: usize = 4096;
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Manifest { pub name: String, pub memory: Option<super::profile::Plan> }
+pub struct Manifest { pub name: String, pub memory: Option<super::profile::Plan>, pub toolchain: Option<super::toolchain::Pin> }
 
 impl Manifest {
     // Deliberately a documented canonical TOML subset. Do not silently ignore
@@ -17,6 +17,7 @@ impl Manifest {
         let schema = match lines.next() {
             Some("schema = 1") => 1,
             Some("schema = 2") => 2,
+            Some("schema = 3") => 3,
             _ => return Err(invalid("unsupported manifest schema")),
         };
         if lines.next() != Some("") || lines.next() != Some("[environment]") {
@@ -27,19 +28,23 @@ impl Manifest {
         if lines.next() != Some("mode = \"virtual\"") {
             return Err(invalid("unsupported environment mode"));
         }
-        let memory = if schema == 2 {
-            Some(super::profile_binding::parse(lines)?)
-        } else {
-            if lines.next().is_some() { return Err(invalid("unsupported manifest fields")); }
-            None
+        let (memory, toolchain) = match schema {
+            3 => (Some(super::profile_binding::parse(lines.by_ref().take(6))?), Some(super::toolchain::Pin::parse(lines)?)),
+            2 => (Some(super::profile_binding::parse(lines)?), None),
+            _ => {
+                if lines.next().is_some() { return Err(invalid("unsupported manifest fields")); }
+                (None, None)
+            }
         };
-        Ok(Self { name: name.to_owned(), memory })
+        Ok(Self { name: name.to_owned(), memory, toolchain })
     }
     pub fn snapshot(&self) -> io::Result<String> {
         validate_name(&self.name)?;
-        Ok(match self.memory {
-            None => format!("atto-env-lock-v1\nname={}\nmode=virtual\nresolution=unmaterialized\n", self.name),
-            Some(plan) => format!("atto-env-lock-v2\nname={}\nmode=virtual\n{}", self.name, plan),
+        Ok(match (self.memory, &self.toolchain) {
+            (None, None) => format!("atto-env-lock-v1\nname={}\nmode=virtual\nresolution=unmaterialized\n", self.name),
+            (Some(plan), None) => format!("atto-env-lock-v2\nname={}\nmode=virtual\n{}", self.name, plan),
+            (Some(plan), Some(pin)) => format!("atto-env-lock-v3\nname={}\nmode=virtual\n{}{}", self.name, plan, pin.snapshot()),
+            (None, Some(_)) => return Err(invalid("toolchain pin requires a memory profile")),
         })
     }
 }

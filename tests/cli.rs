@@ -204,3 +204,32 @@ fn artifact_mismatch_and_invalid_digest_do_not_publish() {
     assert_eq!(fs::read_dir(t.0.join(".atto/store/sha256")).unwrap().count(),0);
     assert_eq!(fs::read(t.0.join("fixture")).unwrap(),b"wrong");
 }
+
+#[test]
+fn offline_sync_checks_locked_cached_bytes_without_materializing() {
+    let t=Temp::new();
+    let source="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let sync=["sync","--locked","--offline"];
+    reject(t.run(&sync));
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+    ok(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3",source,digest,"x86_64-unknown-linux-gnu","wasm32-unknown-unknown","runtime-v1","ref32-v1"]));
+    ok(t.run(&["create"])); ok(t.run(&["lock"])); reject(t.run(&sync));
+    assert!(!t.0.join(".atto/store").exists());
+    fs::write(t.0.join("fixture"),b"abc").unwrap();
+    ok(t.run(&["artifact","import",digest,"fixture"]));
+    let lock=t.0.join("atto.env.lock");let before=fs::read(&lock).unwrap();
+    assert!(ok(t.run(&sync)).contains("toolchain not materialized"));
+    assert_eq!(fs::read(&lock).unwrap(),before);
+    assert!(ok(t.run(&["inspect"])).contains("state=unmaterialized"));
+    reject(t.run(&["exec","--",env!("CARGO_BIN_EXE_atto-env"),"--version"]));
+    fs::write(t.0.join(".atto/store/sha256").join(digest),b"wrong").unwrap(); reject(t.run(&sync));
+    assert_eq!(fs::read(&lock).unwrap(),before);
+    reject(t.run(&["sync","--locked"]));
+}
+#[test]
+fn invalid_toolchain_pin_never_creates_manifest() {
+    let t=Temp::new();
+    reject(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3","bad","bad","host","target","runtime-v1","ref32-v1"]));
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+}

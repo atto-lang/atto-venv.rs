@@ -15,7 +15,7 @@ atto-env verify-lock
 atto-env exec -- /absolute/path/to/executable arg1
 ```
 
-Commands: init [name], create [name], list, inspect [name], status [name], lock, verify-lock, exec -- ABSOLUTE_EXECUTABLE [args...]. Strict schema-1 and schema-2 metadata only; named manifest selects default environment. Missing manifest allows legacy default registry operations; invalid or linked manifest fails closed. Exec verifies metadata, clears initial child environment and uses an explicit executable; not a sandbox or resolved toolchain. Atomic no-replace publication on supported filesystems; not a guarantee against hostile concurrent writers or power loss.
+Commands: init [name], create [name], list, inspect [name], status [name], lock, verify-lock, exec -- ABSOLUTE_EXECUTABLE [args...]. Strict schema-1, schema-2 and schema-3 metadata only; named manifest selects default environment. Missing manifest allows legacy default registry operations; invalid or linked manifest fails closed. Exec verifies metadata, clears initial child environment and uses an explicit executable; not a sandbox or resolved toolchain. Atomic no-replace publication on supported filesystems; not a guarantee against hostile concurrent writers or power loss.
 
 ## Backend-neutral memory plan
 
@@ -43,7 +43,19 @@ atto-env artifact import <expected-lowercase-sha256> /path/to/local-artifact
 atto-env artifact verify <expected-lowercase-sha256>
 ```
 
-Blobs are stored as data in `.atto/store/sha256/<digest>`. The expected digest must come from a trusted source. A streaming SHA-256 check using the pinned Rust `sha2` crate verifies up to 1 GiB per object. Completed synchronized staging files are published via no-replace hard links; valid existing objects are reused only after rehashing, and corrupted objects are never silently replaced. Failed imports can leave empty store directories; an interrupted writer may leave inert staging files. No executable installation, signature verification, automatic repair, hostile concurrent filesystem guarantee, or crash-durability claim. This store does not yet bind objects into the environment lock or launch them. The previously dependency-free build now has a checksum-pinned Rust dependency closure; prefetch with `cargo fetch --locked` before offline Cargo builds and tests.
+Blobs are stored as data in `.atto/store/sha256/<digest>`. The expected digest must come from a trusted source. A streaming SHA-256 check using the pinned Rust `sha2` crate verifies up to 1 GiB per object. Completed synchronized staging files are published via no-replace hard links; valid existing objects are reused only after rehashing, and corrupted objects are never silently replaced. Failed imports can leave empty store directories; an interrupted writer may leave inert staging files. No executable installation, signature verification, automatic repair, hostile concurrent filesystem guarantee, or crash-durability claim. Schema 3 binds a requested object digest into the environment lock; the store still does not launch objects. The previously dependency-free build now has a checksum-pinned Rust dependency closure; prefetch with `cargo fetch --locked` before offline Cargo builds and tests.
+
+## Locked toolchain preflight (schema 3)
+
+```sh
+atto-env init-toolchain verification llvm 65536 131072 268435456 <version> <source-commit> <sha256> <host> <target> <runtime-abi> <memory-abi>
+atto-env create
+atto-env lock
+atto-env artifact import <sha256> /path/to/local-artifact
+atto-env sync --locked --offline
+```
+
+All seven identity fields are mandatory, canonical and locked together with the backend and memory plan. Source commit and digest are nonzero lowercase 40/64-hex identifiers; other fields are bounded lowercase ASCII tokens, not semantic version or target-triple validation. These identifiers are user-supplied assertions, not trusted provenance or actual ABI compatibility. Schema 1 and 2 remain byte-compatible. The sync preview is a read-only preflight: it verifies the exact lock, complete registry marker and cached artifact bytes; it never downloads, writes an activation record, sets executable permissions or launches a compiler. Success does not imply materialization, authenticity or enforcement. Missing/corrupt content or metadata fails closed. Schema 3 remains non-executable pending a qualified adapter.
 
 ## Roadmap
 Full versioned TOML, durable transactions and recovery, authenticated pinned toolchain resolution, artifact-to-lock binding, native executable discovery, offline sync, named profiles, shell activation, main CLI aliases, optional Nix/Mise providers and real isolation. Schema-2 locks already bind requested stack/continuation/heap32 budgets; memory ABI fingerprints, actual backend enforcement and native guest conformance remain future work. Compiler-native analysis remains backend-owned. See [shared Ref32 proposal](https://github.com/atto-lang/atto-common-source/pull/26) and [conformance](https://github.com/atto-lang/atto-platform-conformance).

@@ -1,5 +1,5 @@
 use std::{env, io, process::ExitCode, ffi::OsStr};
-const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | artifact import SHA256 PATH | artifact verify SHA256 | exec -- ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no toolchain materialization, activation, or sandboxing.";
+const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | init-toolchain NAME BACKEND STACK CONTINUATION HEAP32 VERSION SOURCE_COMMIT SHA256 HOST TARGET RUNTIME_ABI MEMORY_ABI | sync --locked --offline | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | artifact import SHA256 PATH | artifact verify SHA256 | exec -- ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no toolchain materialization, activation, or sandboxing.";
 fn run() -> io::Result<ExitCode> {
     let raw: Vec<_> = env::args_os().skip(1).collect();
     let root = env::current_dir()?;
@@ -19,6 +19,15 @@ fn run() -> io::Result<ExitCode> {
         [cmd, name] if cmd == "init" => atto_venv_cli::init_named(&root, name)?,
         [cmd, name, backend, stack, continuation, heap] if cmd == "init-profile" =>
             atto_venv_cli::init_profile(&root, name, atto_venv_cli::profile::Plan::parse(backend, stack, continuation, heap)?)?,
+        [cmd, name, backend, stack, continuation, heap, version, commit, digest, host, target, runtime, memory] if cmd == "init-toolchain" => {
+            let plan = atto_venv_cli::profile::Plan::parse(backend, stack, continuation, heap)?;
+            let pin = atto_venv_cli::toolchain::Pin::new(version, commit, digest, host, target, runtime, memory)?;
+            atto_venv_cli::init_toolchain(&root, name, plan, &pin)?;
+        },
+        [cmd, locked, offline] if cmd == "sync" && locked == "--locked" && offline == "--offline" => {
+            atto_venv_cli::sync_locked_offline(&root)?;
+            println!("locked artifact bytes verified; toolchain not materialized; enforcement unverified");
+        },
         [cmd, backend, stack, continuation, heap] if cmd == "plan" => print!("{}", atto_venv_cli::profile::Plan::parse(backend, stack, continuation, heap)?),
         [cmd, action, digest, path] if cmd == "artifact" && action == "import" => {
             atto_venv_cli::artifact::import(&root, digest, std::path::Path::new(path))?;

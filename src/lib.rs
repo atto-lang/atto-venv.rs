@@ -5,6 +5,7 @@ pub mod exec;
 pub mod profile;
 pub mod profile_binding;
 pub mod artifact;
+pub mod toolchain;
 
 const MARKER: &str = "atto-env-v1\nmode=virtual\nstate=unmaterialized\n";
 
@@ -67,6 +68,21 @@ pub fn init_profile(root: &Path, name: &str, plan: profile::Plan) -> io::Result<
     check_dir(root)?;
     let manifest = format!("schema = 2\n\n[environment]\nname = \"{name}\"\nmode = \"virtual\"\n{}", profile_binding::render(plan));
     lock::publish_new(root, "atto.env.toml", manifest.as_bytes())
+}
+pub fn init_toolchain(root: &Path, name: &str, plan: profile::Plan, pin: &toolchain::Pin) -> io::Result<()> {
+    validate_name(name)?;
+    check_dir(root)?;
+    let manifest = format!("schema = 3\n\n[environment]\nname = \"{name}\"\nmode = \"virtual\"\n{}{}", profile_binding::render(plan), pin.render());
+    lock::publish_new(root, "atto.env.toml", manifest.as_bytes())
+}
+/// Offline read-only preflight: verify declared identity and cached bytes, not
+/// executable installation, publisher authenticity, or backend enforcement.
+pub fn sync_locked_offline(root: &Path) -> io::Result<()> {
+    let manifest = lock::read_manifest(root)?;
+    lock::verify_snapshot(root, &manifest)?;
+    let pin = manifest.toolchain.as_ref().ok_or_else(|| invalid("sync requires schema-3 toolchain pin"))?;
+    inspect(root, &manifest.name)?;
+    artifact::verify(root, pin.digest())
 }
 pub fn selected_name(root: &Path) -> io::Result<String> {
     check_dir(root)?;
