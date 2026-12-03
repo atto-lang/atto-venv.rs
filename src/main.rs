@@ -1,5 +1,5 @@
 use std::{env, io, process::ExitCode, ffi::OsStr};
-const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | init-toolchain NAME BACKEND STACK CONTINUATION HEAP32 VERSION SOURCE_COMMIT SHA256 HOST TARGET RUNTIME_ABI MEMORY_ABI | sync --locked --offline | materialize --locked --offline | verify-materialized | backend-request | check-backend-report PATH | check-native-header | doctor | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | artifact import SHA256 PATH | artifact verify SHA256 | exec -- ABSOLUTE_EXECUTABLE [args...] | develop --command ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no executable toolchain installation, activation, or sandboxing.";
+const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | init-toolchain NAME BACKEND STACK CONTINUATION HEAP32 VERSION SOURCE_COMMIT SHA256 HOST TARGET RUNTIME_ABI MEMORY_ABI | sync --locked --offline | materialize --locked --offline | verify-materialized | generation-status | generation-publish EPOCH LOCK_SHA256 ARTIFACT_SHA256 | backend-request | check-backend-report PATH | check-native-header | doctor | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | artifact import SHA256 PATH | artifact verify SHA256 | exec -- ABSOLUTE_EXECUTABLE [args...] | develop --command ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no executable toolchain installation, activation, or sandboxing.";
 fn run() -> io::Result<ExitCode> {
     let raw: Vec<_> = env::args_os().skip(1).collect();
     let root = env::current_dir()?;
@@ -66,6 +66,12 @@ fn run() -> io::Result<ExitCode> {
         [cmd] if cmd == "check-native-header" => {
             atto_venv_cli::check_native_header(&root)?;
             println!("native-header-candidate-match; authenticity=unverified; loadability=unverified; launch=denied");
+        },
+        [cmd] if cmd == "generation-status" => print!("{}", atto_venv_cli::format_generation_head(atto_venv_cli::generation_status(&root)?)),
+        [cmd, epoch, lock, artifact] if cmd == "generation-publish" => {
+            let expected=atto_venv_cli::parse_generation_head(epoch,lock,artifact)?;
+            let head=atto_venv_cli::publish_generation(&root,expected)?;
+            print!("{}",atto_venv_cli::format_generation_head(head));
         },
         [cmd] if cmd == "doctor" => print!("{}", atto_venv_cli::diagnose(&root)),
         [cmd] if cmd == "lock" => atto_venv_cli::lock::lock(&root)?,

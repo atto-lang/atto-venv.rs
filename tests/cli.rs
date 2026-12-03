@@ -414,3 +414,30 @@ fn digest_verified_non_native_data_is_not_a_native_candidate(){
     ok(t.run(&["artifact","import",digest,"fixture"]));ok(t.run(&["materialize","--locked","--offline"]));
     ok(t.run(&["verify-materialized"]));reject(t.run(&["check-native-header"]));
 }
+
+#[test]
+fn generation_publication_requires_verified_locked_data_and_full_expected_identity(){
+    use sha2::{Digest,Sha256};
+    let t=Temp::new();let zero="0".repeat(64);
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let publish=["generation-publish","0",&zero,&zero];
+    reject(t.run(&publish));assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+    ok(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",digest,"host","target","runtime-v1","ref32-v1"]));
+    ok(t.run(&["create"]));ok(t.run(&["lock"]));
+    let dir=t.0.join(".atto/envs/verification");
+    assert!(ok(t.run(&["generation-status"])).contains("epoch=0\n"));
+    reject(t.run(&publish));assert!(!dir.join("generations").exists());
+    fs::write(t.0.join("fixture"),b"abc").unwrap();ok(t.run(&["artifact","import",digest,"fixture"]));
+    ok(t.run(&["materialize","--locked","--offline"]));
+    let lock=format!("{:x}",Sha256::digest(fs::read(t.0.join("atto.env.lock")).unwrap()));
+    let first=ok(t.run(&publish));assert!(first.contains("epoch=1\n"));assert!(first.contains(&format!("lock_sha256={lock}\nartifact_sha256={digest}\n")));
+    assert_eq!(first,ok(t.run(&["generation-status"])));
+    reject(t.run(&publish));reject(t.run(&["generation-publish","1",&"a".repeat(64),digest]));
+    assert_eq!(first,ok(t.run(&["generation-status"])));
+    let blob=fs::read_dir(&dir).unwrap().map(|e|e.unwrap().path()).find(|p|p.extension().and_then(|s|s.to_str())==Some("blob")).unwrap();
+    fs::write(&blob,b"wrong").unwrap();
+    reject(t.run(&["generation-publish","1",&lock,digest]));
+    assert_eq!(first,ok(t.run(&["generation-status"])));
+    reject(t.run(&["exec","--",env!("CARGO_BIN_EXE_atto-env"),"--version"]));
+    assert_eq!(fs::read_dir(dir.join("generations")).unwrap().count(),1);
+}

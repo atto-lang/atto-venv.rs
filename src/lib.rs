@@ -211,3 +211,67 @@ pub fn diagnose(root: &Path) -> doctor::Report {
     }
     report
 }
+
+fn generation_digest(text:&str)->io::Result<[u8;32]> {
+    if text.len()!=64 || !text.bytes().all(|b|b.is_ascii_digit()||(b'a'..=b'f').contains(&b)) {
+        return Err(invalid("expected lowercase SHA-256 hex"));
+    }
+    let mut out=[0;32];
+    for (i,b) in out.iter_mut().enumerate() {
+        *b=u8::from_str_radix(&text[i*2..i*2+2],16).map_err(|_|invalid("invalid digest"))?;
+    }
+    Ok(out)
+}
+pub fn parse_generation_head(epoch:&str,lock:&str,artifact:&str)->io::Result<generation_journal::Head> {
+    let n=epoch.parse::<u64>().map_err(|_|invalid("invalid generation epoch"))?;
+    if n.to_string()!=epoch {return Err(invalid("noncanonical generation epoch"));}
+    let identity=generation_journal::Identity{lock:generation_digest(lock)?,artifact:generation_digest(artifact)?};
+    let empty=generation_journal::Head::empty();
+    let head=generation_journal::Head{epoch:n,identity};
+    if (n==0 && head!=empty)||(n!=0 && (identity.lock==[0;32]||identity.artifact==[0;32])){
+        return Err(invalid("invalid expected generation identity"));
+    }
+    Ok(head)
+}
+pub fn format_generation_head(head:generation_journal::Head)->String {
+    fn hex(bytes:[u8;32])->String { bytes.iter().map(|b|format!("{b:02x}")).collect::<Vec<_>>().concat() }
+    format!("atto-generation-v1\nepoch={}\nlock_sha256={}\nartifact_sha256={}\ncompiler_execution=not-authorized\n",head.epoch,hex(head.identity.lock),hex(head.identity.artifact))
+}
+/// Read historical selection metadata without treating it as current verified data.
+pub fn generation_status(root:&Path)->io::Result<generation_journal::Head> {
+    let manifest=lock::read_manifest(root)?;
+    inspect(root,&manifest.name)?;
+    let p=registry(root,false)?.join(&manifest.name).join("generations");
+    match fs::symlink_metadata(&p){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>Ok(generation_journal::Head::empty()),
+        Err(e)=>Err(e),
+        Ok(_)=>generation_journal::recover(&p),
+    }
+}
+/// Record the currently locked, independently rehashed data pair. This is
+/// metadata publication only, under the trusted project-directory contract.
+pub fn publish_generation(root:&Path,expected:generation_journal::Head)->io::Result<generation_journal::Head> {
+    use sha2::{Digest,Sha256};
+    let manifest=lock::read_manifest(root)?;
+    lock::verify_snapshot(root,&manifest)?;
+    let pin=manifest.toolchain.as_ref().ok_or_else(||invalid("generation requires schema-3 toolchain pin"))?;
+    inspect(root,&manifest.name)?;
+    let env=registry(root,false)?.join(&manifest.name);
+    let snapshot=manifest.snapshot()?;
+    artifact::verify_materialized(&env,pin.digest(),snapshot.as_bytes())?;
+    let candidate=generation_journal::Identity{lock:Sha256::digest(snapshot.as_bytes()).into(),artifact:generation_digest(pin.digest())?};
+    if candidate.lock==[0;32]||candidate.artifact==[0;32]{return Err(invalid("invalid generation identity"));}
+    let p=env.join("generations");
+    match fs::symlink_metadata(&p){
+        Err(e) if e.kind()==io::ErrorKind::NotFound=>{
+            if expected!=generation_journal::Head::empty(){return Err(invalid("stale generation expectation"));}
+            ensure_dir(&p)?;
+        },
+        Err(e)=>return Err(e),
+        Ok(_)=>check_dir(&p)?,
+    }
+    match generation_journal::publish(&p,expected,candidate)?{
+        generation_journal::Outcome::Published(head)=>Ok(head),
+        generation_journal::Outcome::AlreadyAdvanced=>Err(invalid("stale generation expectation")),
+    }
+}
