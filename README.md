@@ -4,6 +4,7 @@ Canonical AttoLang virtual environments and reproducible development tooling. Ru
 
 ## Preview
 ```sh
+cargo fetch --locked
 cargo build --locked --offline
 atto-env init verification
 atto-env create
@@ -32,6 +33,15 @@ atto-env verify-lock
 ```
 
 This opt-in manifest binds backend and all three byte budgets into a version-2 lock, while schema 1 and its exact version-1 lock bytes remain supported. Changes to any requested budget or backend invalidate the existing lock. Unknown, reordered, duplicated or noncanonical fields fail closed. This is metadata consistency, not cryptographic authentication or actual toolchain materialization. `exec` rejects schema-2 profiles until a qualified backend adapter can enforce them; it never silently launches an unenforced profile. The prior standalone `plan` command is read-only and unchanged.
+
+## Local content-addressed artifact store
+
+```sh
+atto-env artifact import <expected-lowercase-sha256> /path/to/local-artifact
+atto-env artifact verify <expected-lowercase-sha256>
+```
+
+Blobs are stored as data in `.atto/store/sha256/<digest>`. The expected digest must come from a trusted source. A streaming SHA-256 check using the pinned Rust `sha2` crate verifies up to 1 GiB per object. Completed synchronized staging files are published via no-replace hard links; valid existing objects are reused only after rehashing, and corrupted objects are never silently replaced. Failed imports can leave empty store directories; an interrupted writer may leave inert staging files. No executable installation, signature verification, automatic repair, hostile concurrent filesystem guarantee, or crash-durability claim. This store does not yet bind objects into the environment lock or launch them. The previously dependency-free build now has a checksum-pinned Rust dependency closure; prefetch with `cargo fetch --locked` before offline Cargo builds and tests.
 
 ## Roadmap
 Full versioned TOML, exact pinned toolchains, content-addressed store, offline sync, named profiles, shell activation, optional Nix/Mise providers and real isolation. Memory ABI fingerprints and stack/continuation/custom 32-bit heap budgets belong in future profile locks; compiler-native analysis remains backend-owned. See [shared Ref32 proposal](https://github.com/atto-lang/atto-common-source/pull/26) and [conformance](https://github.com/atto-lang/atto-platform-conformance).

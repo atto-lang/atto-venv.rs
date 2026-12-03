@@ -9,3 +9,6 @@ publish = false
 [[bin]]
 name = "atto-env"
 path = "src/main.rs"
+
+[dependencies]
+sha2 = "=0.10.9"

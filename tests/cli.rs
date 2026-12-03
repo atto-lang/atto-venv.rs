@@ -174,3 +174,33 @@ fn invalid_profile_never_creates_manifest() {
     ] { reject(t.run(&args)); }
     assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
 }
+
+#[test]
+fn artifact_import_verify_and_corruption() {
+    let t=Temp::new();
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    reject(t.run(&["artifact","verify",digest]));
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+    fs::write(t.0.join("fixture"),b"abc").unwrap();
+    for _ in 0..2 {
+        assert!(ok(t.run(&["artifact","import",digest,"fixture"])).contains("toolchain not materialized"));
+    }
+    assert!(ok(t.run(&["artifact","verify",digest])).contains("bytes verified"));
+    let blob=t.0.join(".atto/store/sha256").join(digest);
+    assert_eq!(fs::read(&blob).unwrap(),b"abc");
+    fs::write(&blob,b"wrong").unwrap();
+    reject(t.run(&["artifact","verify",digest]));
+    reject(t.run(&["artifact","import",digest,"fixture"]));
+    assert_eq!(fs::read(&blob).unwrap(),b"wrong");
+}
+#[test]
+fn artifact_mismatch_and_invalid_digest_do_not_publish() {
+    let t=Temp::new();
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    fs::write(t.0.join("fixture"),b"wrong").unwrap();
+    reject(t.run(&["artifact","import","../bad","fixture"]));
+    assert!(!t.0.join(".atto").exists());
+    reject(t.run(&["artifact","import",digest,"fixture"]));
+    assert_eq!(fs::read_dir(t.0.join(".atto/store/sha256")).unwrap().count(),0);
+    assert_eq!(fs::read(t.0.join("fixture")).unwrap(),b"wrong");
+}

@@ -4,6 +4,7 @@ pub mod lock;
 pub mod exec;
 pub mod profile;
 pub mod profile_binding;
+pub mod artifact;
 
 const MARKER: &str = "atto-env-v1\nmode=virtual\nstate=unmaterialized\n";
 

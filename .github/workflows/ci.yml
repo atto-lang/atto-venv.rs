@@ -16,5 +16,6 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - run: rustup toolchain install 1.78.0 --profile minimal
+      - run: cargo +1.78.0 fetch --locked
       - run: cargo +1.78.0 test --locked --offline
       - run: cargo +1.78.0 build --locked --offline
