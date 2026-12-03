@@ -6,6 +6,7 @@ pub mod profile;
 pub mod profile_binding;
 pub mod artifact;
 pub mod toolchain;
+pub mod doctor;
 
 const MARKER: &str = "atto-env-v1\nmode=virtual\nstate=unmaterialized\n";
 
@@ -142,4 +143,31 @@ pub fn list(root: &Path) -> io::Result<Vec<String>> {
     }
     names.sort();
     Ok(names)
+}
+
+/// Diagnose the current project without writing, downloading or executing.
+/// Cache and local data are checked independently after metadata admission.
+pub fn diagnose(root: &Path) -> doctor::Report {
+    use doctor::{Check, Report, Schema};
+    let manifest = match lock::read_manifest(root) {
+        Ok(m) => m,
+        Err(e) => return Report::new(Check::from_result::<()>(Err(e)), Schema::Unknown),
+    };
+    let schema = if manifest.toolchain.is_some() { Schema::Toolchain } else if manifest.memory.is_some() { Schema::Profile } else { Schema::Metadata };
+    let mut report = Report::new(Check::Verified, schema);
+    report.lock = Check::from_result(lock::verify_snapshot(root, &manifest));
+    report.registry = Check::from_result(inspect(root, &manifest.name));
+    if let Some(pin) = manifest.toolchain.as_ref() {
+        if report.metadata_ready() {
+            report.cache = Check::from_result(artifact::verify(root, pin.digest()));
+            report.materialized = Check::from_result((|| {
+                let dir = registry(root, false)?.join(&manifest.name);
+                artifact::verify_materialized(&dir, pin.digest(), manifest.snapshot()?.as_bytes())
+            })());
+        }
+    } else {
+        report.cache = Check::NotApplicable;
+        report.materialized = Check::NotApplicable;
+    }
+    report
 }

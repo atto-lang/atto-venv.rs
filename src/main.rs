@@ -1,5 +1,5 @@
 use std::{env, io, process::ExitCode, ffi::OsStr};
-const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | init-toolchain NAME BACKEND STACK CONTINUATION HEAP32 VERSION SOURCE_COMMIT SHA256 HOST TARGET RUNTIME_ABI MEMORY_ABI | sync --locked --offline | materialize --locked --offline | verify-materialized | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | artifact import SHA256 PATH | artifact verify SHA256 | exec -- ABSOLUTE_EXECUTABLE [args...] | develop --command ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no executable toolchain installation, activation, or sandboxing.";
+const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | init-toolchain NAME BACKEND STACK CONTINUATION HEAP32 VERSION SOURCE_COMMIT SHA256 HOST TARGET RUNTIME_ABI MEMORY_ABI | sync --locked --offline | materialize --locked --offline | verify-materialized | doctor | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | artifact import SHA256 PATH | artifact verify SHA256 | exec -- ABSOLUTE_EXECUTABLE [args...] | develop --command ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no executable toolchain installation, activation, or sandboxing.";
 fn run() -> io::Result<ExitCode> {
     let raw: Vec<_> = env::args_os().skip(1).collect();
     let root = env::current_dir()?;
@@ -39,7 +39,7 @@ fn run() -> io::Result<ExitCode> {
         },
         [cmd, locked, offline] if cmd == "sync" && locked == "--locked" && offline == "--offline" => {
             atto_venv_cli::sync_locked_offline(&root)?;
-            println!("locked artifact bytes verified; toolchain not materialized; enforcement unverified");
+            println!("locked artifact bytes verified; toolchain not materialized by this command; enforcement unverified");
         },
         [cmd, locked, offline] if cmd == "materialize" && locked == "--locked" && offline == "--offline" => {
             atto_venv_cli::materialize_locked_offline(&root)?;
@@ -58,6 +58,7 @@ fn run() -> io::Result<ExitCode> {
             atto_venv_cli::artifact::verify(&root, digest)?;
             println!("artifact bytes verified; toolchain not materialized");
         },
+        [cmd] if cmd == "doctor" => print!("{}", atto_venv_cli::diagnose(&root)),
         [cmd] if cmd == "lock" => atto_venv_cli::lock::lock(&root)?,
         [cmd] if cmd == "verify-lock" => { atto_venv_cli::lock::verify_lock(&root)?; println!("metadata snapshot matches; toolchains unmaterialized"); },
         [cmd] if cmd == "list" => for name in atto_venv_cli::list(&root)? { println!("{name}"); },

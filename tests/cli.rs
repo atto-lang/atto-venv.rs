@@ -324,3 +324,29 @@ fn materialization_cannot_reuse_stale_lock_identity() {
     let dir=t.0.join(".atto/envs/verification");
     assert_eq!(fs::read_dir(&dir).unwrap().count(),3);
 }
+
+#[test]
+fn doctor_is_read_only_and_separates_cache_from_materialized_data() {
+    let t=Temp::new();
+    let source="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let report=||ok(t.run(&["doctor"]));
+    assert!(report().contains("manifest=missing\n"));
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+    ok(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3",source,digest,"host","target","runtime-v1","ref32-v1"]));
+    assert!(report().contains("lock=missing\n"));
+    ok(t.run(&["create"])); ok(t.run(&["lock"]));
+    let out=report();assert!(out.contains("cache=missing\nmaterialized_data=missing\n"));assert!(out.contains("data_ready=false\n"));
+    assert!(!t.0.join(".atto/store").exists());
+    fs::write(t.0.join("fixture"),b"abc").unwrap();
+    ok(t.run(&["artifact","import",digest,"fixture"]));
+    assert!(report().contains("cache=verified\nmaterialized_data=missing\n"));
+    ok(t.run(&["materialize","--locked","--offline"]));
+    assert!(report().contains("data_ready=true\n"));
+    fs::remove_file(t.0.join(".atto/store/sha256").join(digest)).unwrap();
+    let out=report();assert!(out.contains("cache=missing\nmaterialized_data=verified\n"));assert!(out.contains("data_ready=true\n"));
+    assert!(out.ends_with("publisher_authenticity=unverified\nabi_compatibility=unverified\nbackend_enforcement=unverified\ncompiler_execution=not-authorized\n"));
+    fs::write(t.0.join("atto.env.lock"),b"stale").unwrap();
+    let out=report();assert!(out.contains("lock=invalid-or-unreadable\n"));assert!(out.contains("cache=not-checked\nmaterialized_data=not-checked\n"));
+    assert!(out.contains("data_ready=false\n"));
+}
