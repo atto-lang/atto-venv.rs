@@ -68,7 +68,12 @@ pub fn import(root:&Path, expected:&str, source:&Path)->io::Result<()> {
     if !digest_ok(expected) { return Err(invalid("expected lowercase SHA-256 hex")); }
     let input=open_regular(source)?;
     let dir=store(root,true)?;
-    let dest=dir.join(expected);
+    publish_verified(input,&dir,expected,expected)
+}
+// Callers derive the destination name from validated digest or lock bytes.
+// Stage and hash the exact bytes copied; never hard-link the mutable cache inode.
+fn publish_verified(input:fs::File,dir:&Path,name:&str,expected:&str)->io::Result<()> {
+    let dest=dir.join(name);
     // Always validate the supplied source, even when the object already exists.
     let mut staged=None;
     for _ in 0..128 {
@@ -91,6 +96,28 @@ pub fn import(root:&Path, expected:&str, source:&Path)->io::Result<()> {
         Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>verify_path(&dest,expected),
         Err(e)=>Err(e),
     }
+}
+/// One immutable data-object publication per exact canonical lock snapshot.
+/// Neither the cache nor the staged copy is made executable or activated.
+/// Caller must validate the environment and current lock under the trusted
+/// project-directory contract. The public API never treats a name as a path.
+fn materialized_name(expected:&str,lock:&[u8])->io::Result<String>{
+    if !digest_ok(expected)||lock.is_empty()||lock.len()>4096{return Err(invalid("invalid materialization identity"));}
+    let fingerprint=format!("{:x}",Sha256::digest(lock));
+    // Include both identities: no accidental alias even for API callers
+    // that supply the same lock bytes with different expected digests.
+    Ok(format!("toolchain-{fingerprint}-{expected}.blob"))
+}
+pub fn materialize(root:&Path,env:&Path,expected:&str,lock:&[u8])->io::Result<()>{
+    let name=materialized_name(expected,lock)?;
+    directory(env,false)?;
+    let src=open_regular(&store(root,false)?.join(expected))?;
+    publish_verified(src,env,&name,expected)
+}
+pub fn verify_materialized(env:&Path,expected:&str,lock:&[u8])->io::Result<()>{
+    let name=materialized_name(expected,lock)?;
+    directory(env,false)?;
+    verify_path(&env.join(name),expected)
 }
 #[cfg(test)]
 mod tests {
@@ -150,5 +177,76 @@ mod tests {
         assert!(verify(&r.0,ABC).is_err());assert!(import(&r.0,ABC,&src).is_err());assert_eq!(fs::read(&src).unwrap(),b"abc");
         let other=Root::new();symlink(&d,other.0.join(".atto")).unwrap();
         assert!(import(&other.0,ABC,&src).is_err());
+    }
+}
+
+#[cfg(test)]
+mod materialization_tests {
+    use super::*;
+    const A:&str="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const B:&str="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    struct Root(PathBuf);
+    impl Root{fn new()->Self{loop{
+        let p=std::env::temp_dir().join(format!("atto-materialize-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
+        match fs::create_dir(&p){Ok(())=>return Self(p),Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>continue,Err(e)=>panic!("{e}")}
+    }}}
+    impl Drop for Root{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fn fixture()->(Root,PathBuf,PathBuf){
+        let root=Root::new();let env=root.0.join("env");fs::create_dir(&env).unwrap();
+        let src=root.0.join("fixture");fs::write(&src,b"abc").unwrap();import(&root.0,A,&src).unwrap();
+        let cached=store(&root.0,false).unwrap().join(A);(root,env,cached)
+    }
+    #[test]fn lock_identity_and_digest_select_distinct_names(){
+        let mut names=std::collections::BTreeSet::new();
+        for i in 0..128u16{for d in [A,B]{
+            let bytes=i.to_le_bytes();let name=materialized_name(d,&bytes).unwrap();
+            assert!(names.insert(name));
+        }}
+        assert_eq!(names.len(),256);
+        assert!(materialized_name(A,b"").is_err());assert!(materialized_name(A,&[0u8;4097]).is_err());
+        assert!(materialized_name("../bad",b"lock").is_err());
+        println!("MATERIALIZATION_IDENTITIES distinct=256");
+    }
+    #[test]fn materialized_copy_independent_of_cache(){
+        let(r,env,cached)=fixture();let lock=b"canonical lock a";
+        assert!(verify_materialized(&env,A,lock).is_err());
+        materialize(&r.0,&env,A,lock).unwrap();materialize(&r.0,&env,A,lock).unwrap();
+        verify_materialized(&env,A,lock).unwrap();
+        let target=env.join(materialized_name(A,lock).unwrap());
+        assert_eq!(fs::read(&target).unwrap(),b"abc");
+        assert_eq!(fs::read_dir(&env).unwrap().count(),1);
+        #[cfg(unix)]{use std::os::unix::fs::PermissionsExt;assert_eq!(fs::metadata(&target).unwrap().permissions().mode()&0o111,0);}
+        fs::write(&cached,b"corrupt").unwrap();
+        verify_materialized(&env,A,lock).unwrap();
+        assert!(materialize(&r.0,&env,A,lock).is_err());
+        assert_eq!(fs::read(&target).unwrap(),b"abc");
+        assert!(verify_materialized(&env,A,b"canonical lock b").is_err());
+    }
+    #[test]fn invalid_existing_destination_preserved(){
+        let(r,env,_)=fixture();let lock=b"locked";
+        let dest=env.join(materialized_name(A,lock).unwrap());fs::write(&dest,b"wrong").unwrap();
+        assert!(materialize(&r.0,&env,A,lock).is_err());assert!(verify_materialized(&env,A,lock).is_err());
+        assert_eq!(fs::read(&dest).unwrap(),b"wrong");assert_eq!(fs::read_dir(&env).unwrap().count(),1);
+    }
+    #[test]fn concurrent_identical_materializations_converge(){
+        let(r,env,_)=fixture();let jobs:Vec<_>=(0..16).map(|_|{let p=r.0.clone();let e=env.clone();std::thread::spawn(move||materialize(&p,&e,A,b"locked"))}).collect();
+        for j in jobs{j.join().unwrap().unwrap();}
+        verify_materialized(&env,A,b"locked").unwrap();assert_eq!(fs::read_dir(&env).unwrap().count(),1);
+    }
+    #[test]fn missing_or_corrupt_source_never_publishes(){
+        let(r,env,cached)=fixture();fs::remove_file(&cached).unwrap();
+        assert!(materialize(&r.0,&env,A,b"locked").is_err());
+        fs::write(&cached,b"bad").unwrap();assert!(materialize(&r.0,&env,A,b"locked").is_err());
+        assert_eq!(fs::read_dir(&env).unwrap().count(),0);
+        assert!(materialize(&r.0,&env.join("absent"),A,b"locked").is_err());assert!(!env.join("absent").exists());
+    }
+    #[cfg(unix)]
+    #[test]fn symlink_destination_and_directory_rejected(){
+        use std::os::unix::fs::symlink;
+        let(r,env,cached)=fixture();let dest=env.join(materialized_name(A,b"locked").unwrap());
+        symlink(&cached,&dest).unwrap();assert!(materialize(&r.0,&env,A,b"locked").is_err());assert!(verify_materialized(&env,A,b"locked").is_err());
+        let alias=r.0.join("alias");symlink(&env,&alias).unwrap();
+        assert!(materialize(&r.0,&alias,A,b"locked").is_err());
+        assert_eq!(fs::read(cached).unwrap(),b"abc");
     }
 }

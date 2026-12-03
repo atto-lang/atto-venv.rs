@@ -280,3 +280,47 @@ fn develop_never_bypasses_requested_profile() {
     reject(t.run(&["develop","--command",bin,"--version"]));
     reject(t.run(&["exec","--",bin,"--version"]));
 }
+
+#[test]
+fn locked_materialization_is_idempotent_and_independent_of_cache() {
+    let t=Temp::new();
+    let source="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let cmd=["materialize","--locked","--offline"];
+    reject(t.run(&cmd)); reject(t.run(&["verify-materialized"]));
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+    ok(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3",source,digest,"host","target","runtime-v1","ref32-v1"]));
+    ok(t.run(&["create"])); ok(t.run(&["lock"])); reject(t.run(&cmd));
+    let dir=t.0.join(".atto/envs/verification");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(),1);
+    fs::write(t.0.join("fixture"),b"abc").unwrap();
+    ok(t.run(&["artifact","import",digest,"fixture"]));
+    for _ in 0..2 { assert!(ok(t.run(&cmd)).contains("executable installation unverified")); }
+    ok(t.run(&["verify-materialized"]));
+    let blobs:Vec<_>=fs::read_dir(&dir).unwrap().map(|e|e.unwrap().path()).filter(|p|p.extension().and_then(|x|x.to_str())==Some("blob")).collect();
+    assert_eq!(blobs.len(),1); assert_eq!(fs::read(&blobs[0]).unwrap(),b"abc");
+    fs::remove_file(t.0.join(".atto/store/sha256").join(digest)).unwrap();
+    reject(t.run(&cmd)); reject(t.run(&["sync","--locked","--offline"]));
+    ok(t.run(&["verify-materialized"]));
+    reject(t.run(&["exec","--",env!("CARGO_BIN_EXE_atto-env"),"--version"]));
+    reject(t.run(&["develop","--command",env!("CARGO_BIN_EXE_atto-env"),"--version"]));
+    fs::write(&blobs[0],b"corrupt").unwrap(); reject(t.run(&["verify-materialized"]));
+}
+#[test]
+fn materialization_cannot_reuse_stale_lock_identity() {
+    let t=Temp::new();
+    let source="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let cmd=["materialize","--locked","--offline"];
+    ok(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3",source,digest,"host","target","runtime-v1","ref32-v1"]));
+    ok(t.run(&["create"]));ok(t.run(&["lock"]));
+    fs::write(t.0.join("fixture"),b"abc").unwrap();ok(t.run(&["artifact","import",digest,"fixture"]));ok(t.run(&cmd));
+    let mf=t.0.join("atto.env.toml");let lf=t.0.join("atto.env.lock");
+    let changed=fs::read_to_string(&mf).unwrap().replace("runtime-v1","runtime-v2");
+    fs::write(&mf,changed).unwrap();
+    reject(t.run(&cmd));reject(t.run(&["verify-materialized"]));
+    fs::remove_file(&lf).unwrap();ok(t.run(&["lock"]));
+    reject(t.run(&["verify-materialized"]));ok(t.run(&cmd));ok(t.run(&["verify-materialized"]));
+    let dir=t.0.join(".atto/envs/verification");
+    assert_eq!(fs::read_dir(&dir).unwrap().count(),3);
+}

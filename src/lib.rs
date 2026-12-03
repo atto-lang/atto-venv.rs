@@ -84,6 +84,24 @@ pub fn sync_locked_offline(root: &Path) -> io::Result<()> {
     inspect(root, &manifest.name)?;
     artifact::verify(root, pin.digest())
 }
+/// Materialize a separate, lock-keyed data copy; never an activated executable.
+pub fn materialize_locked_offline(root: &Path) -> io::Result<()> {
+    let manifest = lock::read_manifest(root)?;
+    lock::verify_snapshot(root, &manifest)?;
+    let pin = manifest.toolchain.as_ref().ok_or_else(|| invalid("materialize requires schema-3 toolchain pin"))?;
+    inspect(root, &manifest.name)?;
+    let dir = registry(root, false)?.join(&manifest.name);
+    artifact::materialize(root, &dir, pin.digest(), manifest.snapshot()?.as_bytes())
+}
+/// Recheck the currently locked materialized data independently of the cache.
+pub fn verify_materialized(root: &Path) -> io::Result<()> {
+    let manifest = lock::read_manifest(root)?;
+    lock::verify_snapshot(root, &manifest)?;
+    let pin = manifest.toolchain.as_ref().ok_or_else(|| invalid("verify-materialized requires schema-3 toolchain pin"))?;
+    inspect(root, &manifest.name)?;
+    let dir = registry(root, false)?.join(&manifest.name);
+    artifact::verify_materialized(&dir, pin.digest(), manifest.snapshot()?.as_bytes())
+}
 pub fn selected_name(root: &Path) -> io::Result<String> {
     check_dir(root)?;
     match fs::symlink_metadata(root.join("atto.env.toml")) {
