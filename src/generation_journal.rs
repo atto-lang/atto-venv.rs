@@ -249,3 +249,107 @@ mod process_tests {
         println!("INDEPENDENT_PROCESS_ROUNDS=16");
     }
 }
+
+/// Directory synchronization is deliberately separate from visibility.
+/// A post-publication sync failure cannot undo the visible record.
+#[derive(Debug)]
+pub enum SyncOutcome {
+    DirectorySynced(Head),
+    AlreadyAdvanced,
+    VisibleSyncUnconfirmed { head:Head, error:io::Error },
+}
+#[cfg(unix)]
+fn sync_directory(p:&Path)->io::Result<()> {
+    dir(p)?;
+    fs::File::open(p)?.sync_all()
+}
+/// Sync the already-existing journal parent and directory before appending,
+/// then sync the journal directory after visible publication. Assumes trusted
+/// cooperating writers and existing durable ancestors. No device-cache or
+/// physical power-loss guarantee. Unsupported platforms reject before writes.
+#[cfg(unix)]
+pub fn publish_synced(p:&Path,expected:Head,candidate:Identity)->io::Result<SyncOutcome>{
+    let parent=p.parent().filter(|x|!x.as_os_str().is_empty())
+        .ok_or_else(||bad("journal requires an explicit parent directory"))?;
+    sync_directory(parent)?;
+    sync_directory(p)?;
+    publish_then_sync(p,expected,candidate,||sync_directory(p))
+}
+#[cfg(not(unix))]
+pub fn publish_synced(_p:&Path,_expected:Head,_candidate:Identity)->io::Result<SyncOutcome>{
+    Err(io::Error::new(io::ErrorKind::Unsupported,"directory synchronization not qualified on this platform"))
+}
+#[cfg(unix)]
+fn publish_then_sync(p:&Path,expected:Head,candidate:Identity,sync:impl FnOnce()->io::Result<()>)->io::Result<SyncOutcome>{
+    match publish(p,expected,candidate)? {
+        Outcome::AlreadyAdvanced=>Ok(SyncOutcome::AlreadyAdvanced),
+        Outcome::Published(head)=>match sync(){
+            Ok(())=>Ok(SyncOutcome::DirectorySynced(head)),
+            Err(error)=>Ok(SyncOutcome::VisibleSyncUnconfirmed{head,error}),
+        },
+    }
+}
+
+#[cfg(test)]
+mod sync_tests{
+    use super::*;
+    struct Root(PathBuf);
+    impl Root {fn new()->Self {loop{
+        let p=std::env::temp_dir().join(format!("atto-journal-sync-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
+        match fs::create_dir(&p){
+            Ok(())=>return Self(p),
+            Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>continue,
+            Err(e)=>panic!("{e}")
+        }
+    }}}
+    impl Drop for Root{fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fn id(n:u8)->Identity{Identity{lock:[n;32],artifact:[n+1;32]}}
+    #[cfg(unix)]
+    #[test]
+    fn real_directory_sync_and_stale_rejection(){
+        let r=Root::new();let p=r.0.join("journal");fs::create_dir(&p).unwrap();
+        let head=match publish_synced(&p,Head::empty(),id(1)).unwrap(){
+            SyncOutcome::DirectorySynced(h)=>h,
+            other=>panic!("unexpected result {other:?}")
+        };
+        assert_eq!(head.epoch,1);assert_eq!(recover(&p).unwrap(),head);
+        assert!(matches!(publish_synced(&p,Head::empty(),id(2)).unwrap(),SyncOutcome::AlreadyAdvanced));
+        assert_eq!(recover(&p).unwrap(),head);
+        assert_eq!(fs::read_dir(&p).unwrap().count(),1);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn post_link_failure_is_visible_not_rolled_back(){
+        let r=Root::new();let p=r.0.join("journal");fs::create_dir(&p).unwrap();
+        let expected=Head::empty();
+        let result=publish_then_sync(&p,expected,id(1),||Err(io::Error::new(io::ErrorKind::Other,"injected sync failure"))).unwrap();
+        let head=match result {
+            SyncOutcome::VisibleSyncUnconfirmed{head,error}=>{assert_eq!(error.kind(),io::ErrorKind::Other);head},
+            other=>panic!("unexpected result {other:?}")
+        };
+        assert_eq!(recover(&p).unwrap(),head);
+        assert!(matches!(publish_then_sync(&p,expected,id(2),||panic!("stale must not sync")).unwrap(),SyncOutcome::AlreadyAdvanced));
+        assert_eq!(recover(&p).unwrap(),head);
+        assert_eq!(fs::read_dir(&p).unwrap().count(),1);
+        let next=match publish_synced(&p,head,id(3)).unwrap(){SyncOutcome::DirectorySynced(h)=>h,other=>panic!("{other:?}")};
+        assert_eq!(next.epoch,2);assert_eq!(recover(&p).unwrap(),next);
+    }
+    #[cfg(unix)]
+    #[test]
+    fn failed_preflight_never_creates_journal(){
+        let r=Root::new();let p=r.0.join("missing");
+        assert!(publish_synced(&p,Head::empty(),id(1)).is_err());
+        assert!(!p.exists());
+        fs::write(&p,b"not directory").unwrap();
+        assert!(publish_synced(&p,Head::empty(),id(1)).is_err());
+        assert_eq!(fs::read(&p).unwrap(),b"not directory");
+    }
+    #[cfg(not(unix))]
+    #[test]
+    fn unsupported_platform_rejects_before_publication(){
+        let r=Root::new();
+        assert_eq!(publish_synced(&r.0,Head::empty(),id(1)).unwrap_err().kind(),io::ErrorKind::Unsupported);
+        assert_eq!(recover(&r.0).unwrap(),Head::empty());
+        assert_eq!(fs::read_dir(&r.0).unwrap().count(),0);
+    }
+}
