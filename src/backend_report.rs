@@ -119,4 +119,44 @@ mod tests{
         for b in &bad{assert!(Report::parse(b).is_err(),"{b:?}");}
         println!("BACKEND_NEGATIVE rejected={}",bad.len());
     }
+
+    #[test]
+    fn all_optional_capability_products() {
+        // Independent oracle: every identity field must match, and the
+        // requested capability set must be a subset of the reported set.
+        let (mut cases, mut accepted) = (0u32, 0u32);
+        for (i, backend) in BACKENDS.iter().enumerate() {
+            for mask in 0u16..4096 {
+                let mut e = sample(backend);
+                let mut a = e.clone();
+                if mask & 1 != 0 { a.backend = BACKENDS[(i+1)%8].into(); }
+                if mask & 2 != 0 { a.lock_sha256 = X.into(); }
+                if mask & 4 != 0 { a.artifact_sha256 = X.into(); }
+                if mask & 8 != 0 { a.runtime_abi = "runtime-v2".into(); }
+                if mask & 16 != 0 { a.memory_abi = "ref32-v2".into(); }
+                if mask & 32 != 0 { a.effective.stack += 1; }
+                if mask & 64 != 0 { a.effective.continuation -= 1; }
+                if mask & 128 != 0 { a.effective.heap -= 1; }
+                if mask & 256 != 0 { a.version = "1.2.4".into(); }
+                if mask & 512 != 0 { a.source_commit = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb".into(); }
+                if mask & 1024 != 0 { a.host = "aarch64-apple-darwin".into(); }
+                if mask & 2048 != 0 { a.target = "wasm32-wasi".into(); }
+                for requested in 0u8..4 {
+                    e.guest_aot = requested & 1 != 0;
+                    e.guest_zero_gc = requested & 2 != 0;
+                    for reported in 0u8..4 {
+                        a.guest_aot = reported & 1 != 0;
+                        a.guest_zero_gc = reported & 2 != 0;
+                        let should_match = mask == 0 && (requested & reported) == requested;
+                        let matched = compare(&e, &a) == Match::MetadataMatchOnly;
+                        assert_eq!(matched, should_match, "{backend} mask={mask} requested={requested} reported={reported}");
+                        cases += 1;
+                        accepted += u32::from(matched);
+                    }
+                }
+            }
+        }
+        assert_eq!((cases, accepted), (524288, 72));
+        println!("CAPABILITY_PRODUCT cases={cases} accepted={accepted} rejected={}", cases-accepted);
+    }
 }
