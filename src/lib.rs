@@ -250,7 +250,7 @@ pub fn generation_status(root:&Path)->io::Result<generation_journal::Head> {
 }
 /// Record the currently locked, independently rehashed data pair. This is
 /// metadata publication only, under the trusted project-directory contract.
-pub fn publish_generation(root:&Path,expected:generation_journal::Head)->io::Result<generation_journal::Head> {
+fn prepare_generation(root:&Path,expected:generation_journal::Head)->io::Result<(PathBuf,generation_journal::Identity)> {
     use sha2::{Digest,Sha256};
     let manifest=lock::read_manifest(root)?;
     lock::verify_snapshot(root,&manifest)?;
@@ -270,8 +270,27 @@ pub fn publish_generation(root:&Path,expected:generation_journal::Head)->io::Res
         Err(e)=>return Err(e),
         Ok(_)=>check_dir(&p)?,
     }
+    Ok((p,candidate))
+}
+pub fn publish_generation(root:&Path,expected:generation_journal::Head)->io::Result<generation_journal::Head> {
+    let (p,candidate)=prepare_generation(root,expected)?;
     match generation_journal::publish(&p,expected,candidate)?{
         generation_journal::Outcome::Published(head)=>Ok(head),
         generation_journal::Outcome::AlreadyAdvanced=>Err(invalid("stale generation expectation")),
+    }
+}
+
+/// Explicit sync receipt, separate from visibility-only publication.
+/// Unsupported platforms fail before any project-directory mutation.
+pub fn publish_generation_synced(root:&Path,expected:generation_journal::Head)->io::Result<generation_journal::SyncOutcome>{
+    #[cfg(unix)]
+    {
+        let (p,candidate)=prepare_generation(root,expected)?;
+        generation_journal::publish_synced(&p,expected,candidate)
+    }
+    #[cfg(not(unix))]
+    {
+        let _=(root,expected);
+        Err(io::Error::new(io::ErrorKind::Unsupported,"directory synchronization not qualified on this platform"))
     }
 }

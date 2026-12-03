@@ -441,3 +441,34 @@ fn generation_publication_requires_verified_locked_data_and_full_expected_identi
     reject(t.run(&["exec","--",env!("CARGO_BIN_EXE_atto-env"),"--version"]));
     assert_eq!(fs::read_dir(dir.join("generations")).unwrap().count(),1);
 }
+
+#[test]
+fn synced_generation_cli_reports_explicit_outcome(){
+    let t=Temp::new();let zero="0".repeat(64);
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let publish=["generation-publish-synced","0",&zero,&zero];
+    reject(t.run(&publish));assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+    ok(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",digest,"host","target","runtime-v1","ref32-v1"]));
+    ok(t.run(&["create"]));ok(t.run(&["lock"]));
+    fs::write(t.0.join("fixture"),b"abc").unwrap();
+    ok(t.run(&["artifact","import",digest,"fixture"]));
+    ok(t.run(&["materialize","--locked","--offline"]));
+    let journal=t.0.join(".atto/envs/verification/generations");
+    assert!(!journal.exists());
+    #[cfg(unix)]
+    {
+        let receipt=ok(t.run(&publish));
+        assert!(receipt.contains("epoch=1\n"));
+        assert!(receipt.ends_with("sync_receipt=directory-synced\n"));
+        let status=ok(t.run(&["generation-status"]));
+        assert_eq!(receipt,status+"sync_receipt=directory-synced\n");
+        reject(t.run(&publish));
+        assert_eq!(fs::read_dir(&journal).unwrap().count(),1);
+    }
+    #[cfg(not(unix))]
+    {
+        reject(t.run(&publish));
+        assert!(!journal.exists());
+    }
+    reject(t.run(&["exec","--",env!("CARGO_BIN_EXE_atto-env"),"--version"]));
+}
