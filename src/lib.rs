@@ -9,6 +9,7 @@ pub mod toolchain;
 pub mod backend_report;
 pub mod native_header;
 pub mod doctor;
+pub mod generation;
 
 const MARKER: &str = "atto-env-v1\nmode=virtual\nstate=unmaterialized\n";
 
