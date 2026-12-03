@@ -1,0 +1,11 @@
+[package]
+name = "atto-venv-cli"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.78"
+description = "Project-local environment lifecycle for AttoLang"
+publish = false
+
+[[bin]]
+name = "atto-env"
+path = "src/main.rs"
