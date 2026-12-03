@@ -5,7 +5,9 @@ Canonical AttoLang virtual environments and reproducible development tooling. Ru
 ## Preview
 ```sh
 cargo fetch --locked
+cargo test --locked --offline
 cargo build --locked --offline
+cargo install --path . --locked --offline
 atto-env init verification
 atto-env create
 atto-env lock
@@ -44,7 +46,7 @@ atto-env artifact verify <expected-lowercase-sha256>
 Blobs are stored as data in `.atto/store/sha256/<digest>`. The expected digest must come from a trusted source. A streaming SHA-256 check using the pinned Rust `sha2` crate verifies up to 1 GiB per object. Completed synchronized staging files are published via no-replace hard links; valid existing objects are reused only after rehashing, and corrupted objects are never silently replaced. Failed imports can leave empty store directories; an interrupted writer may leave inert staging files. No executable installation, signature verification, automatic repair, hostile concurrent filesystem guarantee, or crash-durability claim. This store does not yet bind objects into the environment lock or launch them. The previously dependency-free build now has a checksum-pinned Rust dependency closure; prefetch with `cargo fetch --locked` before offline Cargo builds and tests.
 
 ## Roadmap
-Full versioned TOML, exact pinned toolchains, content-addressed store, offline sync, named profiles, shell activation, optional Nix/Mise providers and real isolation. Memory ABI fingerprints and stack/continuation/custom 32-bit heap budgets belong in future profile locks; compiler-native analysis remains backend-owned. See [shared Ref32 proposal](https://github.com/atto-lang/atto-common-source/pull/26) and [conformance](https://github.com/atto-lang/atto-platform-conformance).
+Full versioned TOML, durable transactions and recovery, authenticated pinned toolchain resolution, artifact-to-lock binding, native executable discovery, offline sync, named profiles, shell activation, main CLI aliases, optional Nix/Mise providers and real isolation. Schema-2 locks already bind requested stack/continuation/heap32 budgets; memory ABI fingerprints, actual backend enforcement and native guest conformance remain future work. Compiler-native analysis remains backend-owned. See [shared Ref32 proposal](https://github.com/atto-lang/atto-common-source/pull/26) and [conformance](https://github.com/atto-lang/atto-platform-conformance).
 
 ## Verification
-`cargo test --locked --offline` and `cargo build --locked --offline`. Prior unrenamed tree 379f584eb44234a90fd42c5cfd0a1038c24c4603 passed 29/29 Linux Rust tests ([carrier run](https://github.com/gha-indie-worker-test/atto-ci/actions/runs/47195652639)). Historical, not evidence of this revised head. Follow [org governance](https://github.com/atto-lang/.github/blob/main/AGENTS.md). Private source exports require independent exact-scope authorization; zero-step runs are NOT_EXECUTED. All backend guest memory parity remains NOT_VERIFIED.
+`cargo test --locked --offline` and `cargo build --locked --offline`. Prior unrenamed tree 379f584eb44234a90fd42c5cfd0a1038c24c4603 passed 29/29 Linux Rust tests ([carrier run](https://github.com/gha-indie-worker-test/atto-ci/actions/runs/47195652639)). Historical, not evidence of this revised head. Native CI checks stable Rust and Rust 1.78.0 on Linux, macOS and Windows, records the exact checked-out commit/tree and toolchain, prefetches checksum-locked dependencies, and runs offline tests, build and package installation. Follow [org governance](https://github.com/atto-lang/.github/blob/main/AGENTS.md). Private source exports require independent exact-scope authorization; zero-step runs are NOT_EXECUTED. All backend guest memory parity remains NOT_VERIFIED.
