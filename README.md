@@ -57,6 +57,15 @@ atto-env sync --locked --offline
 
 All seven identity fields are mandatory, canonical and locked together with the backend and memory plan. Source commit and digest are nonzero lowercase 40/64-hex identifiers; other fields are bounded lowercase ASCII tokens, not semantic version or target-triple validation. These identifiers are user-supplied assertions, not trusted provenance or actual ABI compatibility. Schema 1 and 2 remain byte-compatible. The sync preview is a read-only preflight: it verifies the exact lock, complete registry marker and cached artifact bytes; it never downloads, writes an activation record, sets executable permissions or launches a compiler. Success does not imply materialization, authenticity or enforcement. Missing/corrupt content or metadata fails closed. Schema 3 remains non-executable pending a qualified adapter.
 
+## Locked data materialization
+
+```sh
+atto-env materialize --locked --offline
+atto-env verify-materialized
+```
+
+After the schema-3 workflow above, materialize copies and hashes the cached bytes into a separate file in the named environment. The filename is `toolchain-<sha256-of-canonical-lock>-<artifact-sha256>.blob`. It is published with a single synchronized no-replace hard link from staging, not a link to the cache inode. Matching valid copies are reused; corrupted destinations remain intact and fail verification. A change to any lock identity selects a different file. Old files are not automatically deleted. Verification rechecks the current exact manifest/lock and local data copy without needing the original cache. No executable bits or activation records are added; the registry marker still reports an unmaterialized executable environment. This is a data-only transaction, not an executable installation or a publisher/ABI attestation. Assumes trusted project directory and no concurrent external metadata rewrites; no power-loss durability guarantee. Never launch schema-2/3 environments until a qualified enforcement adapter exists.
+
 ## Roadmap
 Full versioned TOML, durable transactions and recovery, authenticated pinned toolchain resolution, artifact-to-lock binding, native executable discovery, offline sync, named profiles, shell activation, main CLI aliases, optional Nix/Mise providers and real isolation. Schema-2 locks already bind requested stack/continuation/heap32 budgets; memory ABI fingerprints, actual backend enforcement and native guest conformance remain future work. Compiler-native analysis remains backend-owned. See [shared Ref32 proposal](https://github.com/atto-lang/atto-common-source/pull/26) and [conformance](https://github.com/atto-lang/atto-platform-conformance).
 
