@@ -1,5 +1,5 @@
 use std::{env, io, process::ExitCode, ffi::OsStr};
-const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | exec -- ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no toolchain materialization, activation, or sandboxing.";
+const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | exec -- ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no toolchain materialization, activation, or sandboxing.";
 fn run() -> io::Result<ExitCode> {
     let raw: Vec<_> = env::args_os().skip(1).collect();
     let root = env::current_dir()?;
@@ -17,6 +17,8 @@ fn run() -> io::Result<ExitCode> {
         [cmd] if cmd == "--version" => println!("atto-env {}", env!("CARGO_PKG_VERSION")),
         [cmd] if cmd == "init" => atto_venv_cli::init(&root)?,
         [cmd, name] if cmd == "init" => atto_venv_cli::init_named(&root, name)?,
+        [cmd, name, backend, stack, continuation, heap] if cmd == "init-profile" =>
+            atto_venv_cli::init_profile(&root, name, atto_venv_cli::profile::Plan::parse(backend, stack, continuation, heap)?)?,
         [cmd, backend, stack, continuation, heap] if cmd == "plan" => print!("{}", atto_venv_cli::profile::Plan::parse(backend, stack, continuation, heap)?),
         [cmd] if cmd == "lock" => atto_venv_cli::lock::lock(&root)?,
         [cmd] if cmd == "verify-lock" => { atto_venv_cli::lock::verify_lock(&root)?; println!("metadata snapshot matches; toolchains unmaterialized"); },

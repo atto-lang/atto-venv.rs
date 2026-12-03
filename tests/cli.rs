@@ -147,3 +147,30 @@ fn memory_plan_rejects_unrepresentable_or_unknown_values_without_writes() {
     reject(t.run(&["plan","rs","0","0"]));
     assert_eq!(fs::read_dir(&t.0).unwrap().count(), 0);
 }
+
+#[test]
+fn profile_init_and_lock_never_claim_enforcement_or_launch() {
+    let t=Temp::new();
+    ok(t.run(&["init-profile","verification","llvm","65536","131072","4294967296"]));
+    ok(t.run(&["create"]));
+    ok(t.run(&["lock"]));
+    assert!(ok(t.run(&["verify-lock"])).contains("unmaterialized"));
+    let lock=fs::read_to_string(t.0.join("atto.env.lock")).unwrap();
+    assert!(lock.starts_with("atto-env-lock-v2\nname=verification\n"));
+    assert!(lock.ends_with("enforcement=unverified\n"));
+    let out=t.run(&["exec","--",env!("CARGO_BIN_EXE_atto-env"),"--version"]);
+    assert_eq!(out.status.code(),Some(2));
+    assert!(out.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("enforcement adapter"));
+}
+#[test]
+fn invalid_profile_never_creates_manifest() {
+    let t=Temp::new();
+    for args in [
+        ["init-profile","../bad","rs","1","2","3"],
+        ["init-profile","test","hdl","1","2","3"],
+        ["init-profile","test","rs","1","2","4294967297"],
+        ["init-profile","test","rs","18446744073709551615","1","0"],
+    ] { reject(t.run(&args)); }
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+}

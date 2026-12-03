@@ -35,6 +35,10 @@ impl Plan {
         Self::new(Backend::parse(backend)?, bytes(stack)?, bytes(continuation)?, bytes(heap)?)
     }
     pub fn total(self) -> u64 { self.total }
+    pub fn backend(self) -> Backend { self.backend }
+    pub fn stack(self) -> u64 { self.stack }
+    pub fn continuation(self) -> u64 { self.continuation }
+    pub fn heap(self) -> u64 { self.heap }
 }
 impl fmt::Display for Plan {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

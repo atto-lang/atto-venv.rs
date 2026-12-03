@@ -1,11 +1,11 @@
-//! Strict schema-1 metadata snapshot, not a dependency resolver.
+//! Strict versioned metadata snapshot, not a dependency resolver.
 use super::{invalid, is_link, validate_name};
 use std::{fs, io::{self, Read, Write}, path::Path, sync::atomic::{AtomicU64, Ordering}};
 const MAX_BYTES: usize = 4096;
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Manifest { pub name: String }
+pub struct Manifest { pub name: String, pub memory: Option<super::profile::Plan> }
 
 impl Manifest {
     // Deliberately a documented canonical TOML subset. Do not silently ignore
@@ -14,19 +14,33 @@ impl Manifest {
         if text.len() > MAX_BYTES { return Err(invalid("manifest too large")); }
         let normalized = text.replace("\r\n", "\n");
         let mut lines = normalized.lines();
-        if lines.next() != Some("schema = 1") || lines.next() != Some("") || lines.next() != Some("[environment]") {
-            return Err(invalid("unsupported manifest schema or layout"));
+        let schema = match lines.next() {
+            Some("schema = 1") => 1,
+            Some("schema = 2") => 2,
+            _ => return Err(invalid("unsupported manifest schema")),
+        };
+        if lines.next() != Some("") || lines.next() != Some("[environment]") {
+            return Err(invalid("unsupported manifest layout"));
         }
         let name = lines.next().and_then(|s| s.strip_prefix("name = \"")).and_then(|s| s.strip_suffix('"')).ok_or_else(|| invalid("missing canonical environment name"))?;
         validate_name(name)?;
-        if lines.next() != Some("mode = \"virtual\"") || lines.next().is_some() {
-            return Err(invalid("unsupported environment mode or manifest fields"));
+        if lines.next() != Some("mode = \"virtual\"") {
+            return Err(invalid("unsupported environment mode"));
         }
-        Ok(Self { name: name.to_owned() })
+        let memory = if schema == 2 {
+            Some(super::profile_binding::parse(lines)?)
+        } else {
+            if lines.next().is_some() { return Err(invalid("unsupported manifest fields")); }
+            None
+        };
+        Ok(Self { name: name.to_owned(), memory })
     }
     pub fn snapshot(&self) -> io::Result<String> {
         validate_name(&self.name)?;
-        Ok(format!("atto-env-lock-v1\nname={}\nmode=virtual\nresolution=unmaterialized\n", self.name))
+        Ok(match self.memory {
+            None => format!("atto-env-lock-v1\nname={}\nmode=virtual\nresolution=unmaterialized\n", self.name),
+            Some(plan) => format!("atto-env-lock-v2\nname={}\nmode=virtual\n{}", self.name, plan),
+        })
     }
 }
 

@@ -3,6 +3,7 @@ use std::{fs, io, path::{Path, PathBuf}};
 pub mod lock;
 pub mod exec;
 pub mod profile;
+pub mod profile_binding;
 
 const MARKER: &str = "atto-env-v1\nmode=virtual\nstate=unmaterialized\n";
 
@@ -58,6 +59,12 @@ pub fn init_named(root: &Path, name: &str) -> io::Result<()> {
     validate_name(name)?;
     check_dir(root)?;
     let manifest = format!("schema = 1\n\n[environment]\nname = \"{name}\"\nmode = \"virtual\"\n");
+    lock::publish_new(root, "atto.env.toml", manifest.as_bytes())
+}
+pub fn init_profile(root: &Path, name: &str, plan: profile::Plan) -> io::Result<()> {
+    validate_name(name)?;
+    check_dir(root)?;
+    let manifest = format!("schema = 2\n\n[environment]\nname = \"{name}\"\nmode = \"virtual\"\n{}", profile_binding::render(plan));
     lock::publish_new(root, "atto.env.toml", manifest.as_bytes())
 }
 pub fn selected_name(root: &Path) -> io::Result<String> {
