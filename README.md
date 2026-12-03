@@ -14,6 +14,14 @@ atto-env exec -- /absolute/path/to/executable arg1
 
 Commands: init [name], create [name], list, inspect [name], status [name], lock, verify-lock, exec -- ABSOLUTE_EXECUTABLE [args...]. Strict schema-1 metadata only; named manifest selects default environment. Missing manifest allows legacy default registry operations; invalid or linked manifest fails closed. Exec verifies metadata, clears initial child environment and uses an explicit executable; not a sandbox or resolved toolchain. Atomic no-replace publication on supported filesystems; not a guarantee against hostile concurrent writers or power loss.
 
+## Backend-neutral memory plan
+
+```sh
+atto-env plan llvm 65536 131072 4294967296
+```
+
+The four operands specify backend and stack, continuation, and logical heap32 budget in bytes. Supported names: rs, java, llvm, forge, wasm, net, cranelift, js. Zero is a valid requested budget. The heap limit is 2^32 bytes (end-exclusive logical address space, not usable allocation capacity). Stack and continuation limits are independent unsigned budgets; total uses checked u64 arithmetic. Invalid names, noncanonical decimal, overflow and heap32 oversize are rejected without writes. Output is canonical metadata with enforcement=unverified and resolution=unmaterialized; this does not configure a compiler, allocate memory, modify the lock, or attest to zero-GC. HDL applicability is undecided, not silently mapped to another backend.
+
 ## Roadmap
 Full versioned TOML, exact pinned toolchains, content-addressed store, offline sync, named profiles, shell activation, optional Nix/Mise providers and real isolation. Memory ABI fingerprints and stack/continuation/custom 32-bit heap budgets belong in future profile locks; compiler-native analysis remains backend-owned. See [shared Ref32 proposal](https://github.com/atto-lang/atto-common-source/pull/26) and [conformance](https://github.com/atto-lang/atto-platform-conformance).
 

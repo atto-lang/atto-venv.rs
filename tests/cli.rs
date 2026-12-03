@@ -124,3 +124,26 @@ fn reject(o: Output) { assert_eq!(o.status.code(), Some(2), "{:?}", o); assert!(
     let t = Temp::new(); std::os::unix::fs::symlink(t.0.join("absent"), t.0.join("atto.env.toml")).unwrap();
     reject(t.run(&["create"])); assert!(!t.0.join(".atto").exists());
 }
+
+#[test]
+fn memory_plan_is_canonical_and_read_only() {
+    let t = Temp::new();
+    for backend in ["rs", "java", "llvm", "forge", "wasm", "net", "cranelift", "js"] {
+        let out = ok(t.run(&["plan", backend, "65536", "131072", "4294967296"]));
+        assert_eq!(out, format!("atto-memory-plan-v1\nbackend={backend}\nstack_bytes=65536\ncontinuation_bytes=131072\nheap32_bytes=4294967296\ntotal_bytes=4295163904\nresolution=unmaterialized\nenforcement=unverified\n"));
+    }
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(), 0);
+}
+#[test]
+fn memory_plan_rejects_unrepresentable_or_unknown_values_without_writes() {
+    let t = Temp::new();
+    for args in [
+        ["plan","rs","0","0","4294967297"],
+        ["plan","rs","18446744073709551615","1","0"],
+        ["plan","rs","01","0","0"],
+        ["plan","hdl","0","0","0"],
+        ["plan","LLVM","0","0","0"],
+    ] { reject(t.run(&args)); }
+    reject(t.run(&["plan","rs","0","0"]));
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(), 0);
+}

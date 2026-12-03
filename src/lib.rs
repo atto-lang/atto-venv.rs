@@ -2,6 +2,7 @@
 use std::{fs, io, path::{Path, PathBuf}};
 pub mod lock;
 pub mod exec;
+pub mod profile;
 
 const MARKER: &str = "atto-env-v1\nmode=virtual\nstate=unmaterialized\n";
 
