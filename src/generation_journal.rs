@@ -165,3 +165,87 @@ mod tests{
         let alias=other.0.join("alias");symlink(&r.0,&alias).unwrap();assert!(recover(&alias).is_err());assert_eq!(recover(&r.0).unwrap(),h);
     }
 }
+
+#[cfg(test)]
+mod process_tests {
+    use super::*;
+    use std::process::{Command,Stdio};
+    struct Root(PathBuf);
+    impl Root {
+        fn new()->Self { loop {
+            let p=std::env::temp_dir().join(format!("atto-journal-process-{}-{}",std::process::id(),NEXT.fetch_add(1,Ordering::Relaxed)));
+            match fs::create_dir(&p) {
+                Ok(())=>return Self(p),
+                Err(e) if e.kind()==io::ErrorKind::AlreadyExists=>continue,
+                Err(e)=>panic!("{e}")
+            }
+        }}
+    }
+    impl Drop for Root {fn drop(&mut self){let _=fs::remove_dir_all(&self.0);}}
+    fn id(n:u8)->Identity {Identity{lock:[n;32],artifact:[n+1;32]}}
+    // Test-only child, deliberately exits without running destructors.
+    #[test]
+    fn child() {
+        let Some(mode)=std::env::var_os("ATTO_JOURNAL_CHILD_TEST_MODE") else{return};
+        let p=PathBuf::from(std::env::var_os("ATTO_JOURNAL_CHILD_TEST_ROOT").unwrap());
+        if mode=="race-a"||mode=="race-b"{
+            let n=if mode=="race-a"{1}else{2};
+            let status=match publish(&p,Head::empty(),id(n)).unwrap(){
+                Outcome::Published(_)=>77,Outcome::AlreadyAdvanced=>78
+            };
+            std::process::exit(status);
+        }
+        let old=recover(&p).unwrap();
+        let staged=p.join(format!(".stage-{}-0",std::process::id()));
+        let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&staged).unwrap();
+        let bytes=record(old,id(2));
+        match mode.to_str().unwrap(){
+            "partial"=>f.write_all(&bytes[..17]).unwrap(),
+            "complete"=>{f.write_all(&bytes).unwrap();},
+            "synced"|"linked"=>{f.write_all(&bytes).unwrap();f.sync_all().unwrap();},
+            _=>panic!("unknown child mode")
+        }
+        drop(f);
+        if mode=="linked"{fs::hard_link(&staged,p.join(name(old.epoch+1))).unwrap();}
+        std::process::exit(77);
+    }
+    fn command(p:&Path,mode:&str)->Command{
+        let module=module_path!().split_once("::").unwrap().1;
+        let mut c=Command::new(std::env::current_exe().unwrap());
+        c.args(["--exact",&format!("{module}::child"),"--nocapture"])
+         .env("ATTO_JOURNAL_CHILD_TEST_ROOT",p)
+         .env("ATTO_JOURNAL_CHILD_TEST_MODE",mode)
+         .stdout(Stdio::null()).stderr(Stdio::null());
+        c
+    }
+    #[test]
+    fn interrupted_process_recovery(){
+        for mode in ["partial","complete","synced","linked"]{
+            let r=Root::new();
+            let first=match publish(&r.0,Head::empty(),id(1)).unwrap(){Outcome::Published(h)=>h,_=>panic!("no initial record")};
+            assert_eq!(command(&r.0,mode).status().unwrap().code(),Some(77));
+            let observed=recover(&r.0).unwrap();
+            if mode=="linked"{assert_eq!(observed,Head{epoch:2,identity:id(2)});}
+            else{assert_eq!(observed,first);}
+            assert_eq!(fs::read_dir(&r.0).unwrap().count(),if mode=="linked"{3}else{2});
+            let next=match publish(&r.0,observed,id(3)).unwrap(){Outcome::Published(h)=>h,_=>panic!("no next record")};
+            assert_eq!(recover(&r.0).unwrap(),next);
+        }
+        println!("PROCESS_INTERRUPTION_BOUNDARIES=4");
+    }
+    #[test]
+    fn independent_process_publishers(){
+        for _ in 0..16{
+            let r=Root::new();
+            let mut a=command(&r.0,"race-a").spawn().unwrap();
+            let mut b=command(&r.0,"race-b").spawn().unwrap();
+            let mut codes=[a.wait().unwrap().code().unwrap(),b.wait().unwrap().code().unwrap()];
+            codes.sort_unstable();assert_eq!(codes,[77,78]);
+            let head=recover(&r.0).unwrap();
+            assert_eq!(head.epoch,1);
+            assert!(head.identity==id(1)||head.identity==id(2));
+            assert_eq!(fs::read_dir(&r.0).unwrap().count(),1);
+        }
+        println!("INDEPENDENT_PROCESS_ROUNDS=16");
+    }
+}
