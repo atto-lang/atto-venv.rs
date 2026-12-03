@@ -7,6 +7,7 @@ pub mod profile_binding;
 pub mod artifact;
 pub mod toolchain;
 pub mod backend_report;
+pub mod native_header;
 pub mod doctor;
 
 const MARKER: &str = "atto-env-v1\nmode=virtual\nstate=unmaterialized\n";
@@ -103,6 +104,16 @@ pub fn verify_materialized(root: &Path) -> io::Result<()> {
     inspect(root, &manifest.name)?;
     let dir = registry(root, false)?.join(&manifest.name);
     artifact::verify_materialized(&dir, pin.digest(), manifest.snapshot()?.as_bytes())
+}
+/// Read-only, digest-bound native header candidate check. Does not execute.
+pub fn check_native_header(root:&Path)->io::Result<()> {
+    let manifest=lock::read_manifest(root)?;
+    lock::verify_snapshot(root,&manifest)?;
+    let pin=manifest.toolchain.as_ref().ok_or_else(||invalid("native header check requires schema-3 toolchain pin"))?;
+    inspect(root,&manifest.name)?;
+    let dir=registry(root,false)?.join(&manifest.name);
+    let prefix=artifact::verified_native_prefix(&dir,pin.digest(),manifest.snapshot()?.as_bytes())?;
+    native_header::compare(&prefix,pin.host(),native_header::current_host()?)
 }
 /// Requested strict AOT/zero-GC comparison template, not a backend attestation.
 pub fn backend_request(root: &Path) -> io::Result<backend_report::Report> {

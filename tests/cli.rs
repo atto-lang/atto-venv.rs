@@ -381,3 +381,36 @@ fn backend_report_matches_metadata_without_authorizing_execution() {
     fs::write(blob,b"corrupt").unwrap();
     reject(t.run(&["backend-request"]));reject(t.run(&["check-backend-report","report"]));
 }
+
+#[test]
+fn native_header_check_rehashes_materialization_and_never_authorizes_launch() {
+    use sha2::{Digest,Sha256};
+    let host=match (std::env::consts::OS,std::env::consts::ARCH){
+        ("linux","x86_64")=>"x86_64-unknown-linux-gnu",("linux","aarch64")=>"aarch64-unknown-linux-gnu",
+        ("macos","x86_64")=>"x86_64-apple-darwin",("macos","aarch64")=>"aarch64-apple-darwin",
+        ("windows","x86_64")=>"x86_64-pc-windows-msvc",("windows","aarch64")=>"aarch64-pc-windows-msvc",
+        _=>return,
+    };
+    let t=Temp::new();
+    let bin=env!("CARGO_BIN_EXE_atto-env");
+    let bytes=fs::read(bin).unwrap();
+    let digest=format!("{:x}",Sha256::digest(&bytes));
+    reject(t.run(&["check-native-header"]));
+    ok(t.run(&["init-toolchain","verification","rs","1","2","3","1.2.3","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",&digest,host,"wasm32-unknown-unknown","runtime-v1","ref32-v1"]));
+    ok(t.run(&["create"]));ok(t.run(&["lock"]));
+    reject(t.run(&["check-native-header"]));
+    fs::write(t.0.join("fixture"),bytes).unwrap();
+    ok(t.run(&["artifact","import",&digest,"fixture"]));ok(t.run(&["materialize","--locked","--offline"]));
+    assert_eq!(ok(t.run(&["check-native-header"])),"native-header-candidate-match; authenticity=unverified; loadability=unverified; launch=denied\n");
+    reject(t.run(&["exec","--",bin,"--version"]));reject(t.run(&["develop","--command",bin,"--version"]));
+    let blob=fs::read_dir(t.0.join(".atto/envs/verification")).unwrap().map(|e|e.unwrap().path()).find(|p|p.extension().and_then(|x|x.to_str())==Some("blob")).unwrap();
+    fs::write(blob,b"wrong").unwrap();reject(t.run(&["check-native-header"]));
+}
+#[test]
+fn digest_verified_non_native_data_is_not_a_native_candidate(){
+    let t=Temp::new();let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    ok(t.run(&["init-toolchain","verification","rs","1","2","3","1.2.3","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",digest,"x86_64-unknown-linux-gnu","wasm32-unknown-unknown","runtime-v1","ref32-v1"]));
+    ok(t.run(&["create"]));ok(t.run(&["lock"]));fs::write(t.0.join("fixture"),b"abc").unwrap();
+    ok(t.run(&["artifact","import",digest,"fixture"]));ok(t.run(&["materialize","--locked","--offline"]));
+    ok(t.run(&["verify-materialized"]));reject(t.run(&["check-native-header"]));
+}

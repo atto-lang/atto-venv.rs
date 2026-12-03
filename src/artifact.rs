@@ -119,6 +119,24 @@ pub fn verify_materialized(env:&Path,expected:&str,lock:&[u8])->io::Result<()>{
     directory(env,false)?;
     verify_path(&env.join(name),expected)
 }
+/// Hash the entire file while collecting at most a fixed prefix of those same
+/// bytes. Does not validate executable loadability or authorize a launch.
+pub fn verified_native_prefix(env:&Path,expected:&str,lock:&[u8])->io::Result<Vec<u8>>{
+    let name=materialized_name(expected,lock)?;
+    directory(env,false)?;
+    struct Prefix(Vec<u8>);
+    impl Write for Prefix {
+        fn write(&mut self,b:&[u8])->io::Result<usize>{
+            let n=b.len().min(super::native_header::PREFIX_LIMIT-self.0.len());
+            self.0.extend_from_slice(&b[..n]);
+            Ok(b.len())
+        }
+        fn flush(&mut self)->io::Result<()>{Ok(())}
+    }
+    let mut prefix=Prefix(Vec::new());
+    if copy_hash(open_regular(&env.join(name))?,&mut prefix,MAX)?!=expected{return Err(invalid("artifact SHA-256 mismatch"));}
+    Ok(prefix.0)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
