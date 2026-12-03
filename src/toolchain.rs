@@ -19,6 +19,12 @@ impl Pin {
         Ok(Self{version:version.into(),source_commit:source_commit.into(),sha256:sha256.into(),host:host.into(),target:target.into(),runtime_abi:runtime_abi.into(),memory_abi:memory_abi.into()})
     }
     pub fn digest(&self)->&str { &self.sha256 }
+    pub fn version(&self)->&str { &self.version }
+    pub fn source_commit(&self)->&str { &self.source_commit }
+    pub fn host(&self)->&str { &self.host }
+    pub fn target(&self)->&str { &self.target }
+    pub fn runtime_abi(&self)->&str { &self.runtime_abi }
+    pub fn memory_abi(&self)->&str { &self.memory_abi }
     pub fn render(&self)->String {
         format!("\n[toolchain]\nversion = \"{}\"\nsource_commit = \"{}\"\nsha256 = \"{}\"\nhost = \"{}\"\ntarget = \"{}\"\nruntime_abi = \"{}\"\nmemory_abi = \"{}\"\n",self.version,self.source_commit,self.sha256,self.host,self.target,self.runtime_abi,self.memory_abi)
     }

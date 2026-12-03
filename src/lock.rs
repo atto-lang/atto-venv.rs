@@ -49,7 +49,7 @@ impl Manifest {
     }
 }
 
-fn read_bounded(path: &Path) -> io::Result<String> {
+pub(crate) fn read_bounded(path: &Path) -> io::Result<String> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || is_link(&meta) || meta.len() > MAX_BYTES as u64 { return Err(invalid("expected bounded regular metadata file")); }
     let mut data = Vec::new();

@@ -6,6 +6,7 @@ pub mod profile;
 pub mod profile_binding;
 pub mod artifact;
 pub mod toolchain;
+pub mod backend_report;
 pub mod doctor;
 
 const MARKER: &str = "atto-env-v1\nmode=virtual\nstate=unmaterialized\n";
@@ -102,6 +103,32 @@ pub fn verify_materialized(root: &Path) -> io::Result<()> {
     inspect(root, &manifest.name)?;
     let dir = registry(root, false)?.join(&manifest.name);
     artifact::verify_materialized(&dir, pin.digest(), manifest.snapshot()?.as_bytes())
+}
+/// Requested strict AOT/zero-GC comparison template, not a backend attestation.
+pub fn backend_request(root: &Path) -> io::Result<backend_report::Report> {
+    use sha2::{Digest, Sha256};
+    let manifest = lock::read_manifest(root)?;
+    lock::verify_snapshot(root, &manifest)?;
+    let pin = manifest.toolchain.as_ref().ok_or_else(|| invalid("backend request requires schema-3 toolchain pin"))?;
+    let plan = manifest.memory.ok_or_else(|| invalid("backend request requires memory profile"))?;
+    inspect(root, &manifest.name)?;
+    let snapshot = manifest.snapshot()?;
+    let dir = registry(root, false)?.join(&manifest.name);
+    artifact::verify_materialized(&dir, pin.digest(), snapshot.as_bytes())?;
+    let fingerprint = format!("{:x}", Sha256::digest(snapshot.as_bytes()));
+    backend_report::Report::new(plan.backend().name(), &fingerprint, pin.digest(), pin.runtime_abi(),
+        pin.memory_abi(), pin.version(), pin.source_commit(), pin.host(), pin.target(),
+        backend_report::Budgets::new(plan.stack(), plan.continuation(), plan.heap())?, true, true)
+}
+/// Read-only comparison of an externally supplied declaration. A match is
+/// never launch authorization; it proves neither provenance nor enforcement.
+pub fn check_backend_report(root: &Path, path: &Path) -> io::Result<()> {
+    let expected = backend_request(root)?;
+    let actual = backend_report::Report::parse(&lock::read_bounded(path)?)?;
+    if backend_report::compare(&expected, &actual) != backend_report::Match::MetadataMatchOnly {
+        return Err(invalid("backend report does not match locked request"));
+    }
+    Ok(())
 }
 pub fn selected_name(root: &Path) -> io::Result<String> {
     check_dir(root)?;

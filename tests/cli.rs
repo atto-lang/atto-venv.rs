@@ -350,3 +350,34 @@ fn doctor_is_read_only_and_separates_cache_from_materialized_data() {
     let out=report();assert!(out.contains("lock=invalid-or-unreadable\n"));assert!(out.contains("cache=not-checked\nmaterialized_data=not-checked\n"));
     assert!(out.contains("data_ready=false\n"));
 }
+
+#[test]
+fn backend_report_matches_metadata_without_authorizing_execution() {
+    let t=Temp::new();
+    let source="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    let digest="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    reject(t.run(&["backend-request"]));
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
+    ok(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3",source,digest,"host","target","runtime-v1","ref32-v1"]));
+    ok(t.run(&["create"]));ok(t.run(&["lock"]));
+    reject(t.run(&["backend-request"]));
+    fs::write(t.0.join("fixture"),b"abc").unwrap();ok(t.run(&["artifact","import",digest,"fixture"]));ok(t.run(&["materialize","--locked","--offline"]));
+    let expected=ok(t.run(&["backend-request"]));
+    let lock=t.0.join("atto.env.lock");let before=fs::read(&lock).unwrap();
+    assert!(expected.contains("guest_aot=true\nguest_zero_gc=true\n"));
+    let path=t.0.join("report");
+    fs::write(&path,&expected).unwrap();
+    assert_eq!(ok(t.run(&["check-backend-report","report"])),"metadata-match-only; authenticity=unverified; enforcement=unverified; launch=denied\n");
+    let bin=env!("CARGO_BIN_EXE_atto-env");
+    reject(t.run(&["exec","--",bin,"--version"]));
+    reject(t.run(&["develop","--command",bin,"--version"]));
+    for changed in [expected.replace("backend=llvm","backend=forge"),expected.replace("target=target","target=other"),expected.replace("guest_zero_gc=true","guest_zero_gc=false"),expected.replace("effective_stack_bytes=1","effective_stack_bytes=2"),format!("{expected}authority=verified\n")] {
+        fs::write(&path,changed).unwrap();reject(t.run(&["check-backend-report","report"]));
+    }
+    assert_eq!(fs::read(&lock).unwrap(),before);
+    fs::write(&path,&expected).unwrap();
+    let dir=t.0.join(".atto/envs/verification");
+    let blob=fs::read_dir(dir).unwrap().map(|e|e.unwrap().path()).find(|p|p.extension().and_then(|s|s.to_str())==Some("blob")).unwrap();
+    fs::write(blob,b"corrupt").unwrap();
+    reject(t.run(&["backend-request"]));reject(t.run(&["check-backend-report","report"]));
+}
