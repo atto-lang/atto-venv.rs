@@ -31,7 +31,7 @@ jobs:
       - name: Record source and toolchain
         run: |
           git rev-parse HEAD
-          git rev-parse HEAD^{tree}
+          git rev-parse "HEAD^{tree}"
           rustc --version
           cargo --version
       - name: Run Rust tests
