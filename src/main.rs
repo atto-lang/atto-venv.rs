@@ -1,8 +1,21 @@
 use std::{env, io, process::ExitCode, ffi::OsStr};
-const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | init-toolchain NAME BACKEND STACK CONTINUATION HEAP32 VERSION SOURCE_COMMIT SHA256 HOST TARGET RUNTIME_ABI MEMORY_ABI | sync --locked --offline | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | artifact import SHA256 PATH | artifact verify SHA256 | exec -- ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no toolchain materialization, activation, or sandboxing.";
+const HELP: &str = "atto-env 0.1 preview (metadata only)\nCommands: init [name] | init-profile NAME BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | init-toolchain NAME BACKEND STACK CONTINUATION HEAP32 VERSION SOURCE_COMMIT SHA256 HOST TARGET RUNTIME_ABI MEMORY_ABI | sync --locked --offline | create [name] | list | inspect [name] | status [name] | lock | verify-lock | plan BACKEND STACK_BYTES CONTINUATION_BYTES HEAP32_BYTES | artifact import SHA256 PATH | artifact verify SHA256 | exec -- ABSOLUTE_EXECUTABLE [args...] | develop --command ABSOLUTE_EXECUTABLE [args...]\nExplicit executable preview only; no toolchain materialization, activation, or sandboxing.";
 fn run() -> io::Result<ExitCode> {
     let raw: Vec<_> = env::args_os().skip(1).collect();
     let root = env::current_dir()?;
+    // Develop's noninteractive form shares the exact exec admission path.
+    // No implicit shell, PATH search, installation or ambient activation.
+    if raw.first().map(|s| s.as_os_str()) == Some(OsStr::new("develop")) {
+        if raw.len() == 2 && raw[1] == OsStr::new("--help") {
+            println!("usage: atto develop --command ABSOLUTE_EXECUTABLE [args...]\nMetadata preview; interactive development shells and toolchain resolution are not implemented.");
+            return Ok(ExitCode::SUCCESS);
+        }
+        if raw.len() < 3 || raw[1] != OsStr::new("--command") {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "usage: atto develop --command ABSOLUTE_EXECUTABLE [args...]"));
+        }
+        let status = atto_venv_cli::exec::run(&root, &raw[2], &raw[3..])?;
+        return Ok(ExitCode::from(status.code().filter(|c| (0..=255).contains(c)).unwrap_or(2) as u8));
+    }
     if raw.first().map(|s| s.as_os_str()) == Some(OsStr::new("exec")) {
         if raw.len() < 3 || raw[1] != OsStr::new("--") {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, "usage: atto-env exec -- ABSOLUTE_EXECUTABLE [args...]"));

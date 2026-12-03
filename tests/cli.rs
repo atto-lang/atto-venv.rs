@@ -233,3 +233,50 @@ fn invalid_toolchain_pin_never_creates_manifest() {
     reject(t.run(&["init-toolchain","verification","llvm","1","2","3","1.2.3","bad","bad","host","target","runtime-v1","ref32-v1"]));
     assert_eq!(fs::read_dir(&t.0).unwrap().count(),0);
 }
+
+#[test]
+fn develop_requires_matching_metadata_and_explicit_command() {
+    let t = Temp::new();
+    let bin = env!("CARGO_BIN_EXE_atto-env");
+    assert!(ok(t.run(&["develop", "--help"])).contains("--command"));
+    assert_eq!(fs::read_dir(&t.0).unwrap().count(), 0);
+    reject(t.run(&["develop"]));
+    reject(t.run(&["develop", "--command"]));
+    reject(t.run(&["develop", "--command", "atto-env", "--version"]));
+    reject(t.run(&["develop", "--command", bin, "--version"]));
+    ok(t.run(&["init"]));
+    ok(t.run(&["lock"]));
+    reject(t.run(&["develop", "--command", bin, "--version"]));
+    ok(t.run(&["create"]));
+    assert_eq!(ok(t.run(&["develop", "--command", bin, "--version"])),
+               ok(t.run(&["exec", "--", bin, "--version"])));
+    fs::write(t.0.join("atto.env.lock"), b"wrong").unwrap();
+    reject(t.run(&["develop", "--command", bin, "--version"]));
+}
+
+#[cfg(unix)]
+#[test]
+fn develop_preserves_native_argument_values_and_status() {
+    use std::os::unix::ffi::OsStrExt;
+    let t = Temp::new();
+    ok(t.run(&["init"])); ok(t.run(&["lock"])); ok(t.run(&["create"]));
+    let out = Command::new(env!("CARGO_BIN_EXE_atto-env")).current_dir(&t.0)
+        .env("ATTO_ENV_SENTINEL", "must-not-propagate")
+        .args(["develop", "--command", "/bin/sh", "-c",
+               "[ \"${ATTO_ENV_SENTINEL+x}\" != x ] || exit 91; printf '<%s>\\n' \"$@\"; exit 17", "probe", "--", "", "a b"])
+        .arg(std::ffi::OsStr::from_bytes(b"x\xff"))
+        .output().unwrap();
+    assert_eq!(out.status.code(), Some(17));
+    assert_eq!(out.stdout, b"<-->\n<>\n<a b>\n<x\xff>\n");
+    assert!(out.stderr.is_empty());
+}
+
+#[test]
+fn develop_never_bypasses_requested_profile() {
+    let t = Temp::new();
+    ok(t.run(&["init-profile","verification","llvm","1","2","3"]));
+    ok(t.run(&["create"])); ok(t.run(&["lock"]));
+    let bin = env!("CARGO_BIN_EXE_atto-env");
+    reject(t.run(&["develop","--command",bin,"--version"]));
+    reject(t.run(&["exec","--",bin,"--version"]));
+}

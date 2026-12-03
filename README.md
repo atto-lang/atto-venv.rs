@@ -1,6 +1,6 @@
 # atto-venv-cli
 
-Canonical AttoLang virtual environments and reproducible development tooling. Rust implementation and tests; Atto-native components can follow. No Python dependency. Keep the executable `atto-env` for the existing `atto env` dispatcher ([atto-cli #48](https://github.com/atto-lang/atto-cli/pull/48)). `atto venv` and `atto develop` are planned aliases.
+Canonical AttoLang virtual environments and reproducible development tooling. Rust implementation and tests; Atto-native components can follow. No Python dependency. Keep the executable `atto-env` for the existing `atto env` dispatcher ([atto-cli #48](https://github.com/atto-lang/atto-cli/pull/48)). `atto venv` and `atto develop` are planned main-CLI aliases. Standalone `atto-env develop --command ABSOLUTE_EXECUTABLE [args...]` shares the exact exec admission path; rejects schema-2/3 execution until backend enforcement is qualified.
 
 ## Preview
 ```sh
@@ -56,6 +56,10 @@ atto-env sync --locked --offline
 ```
 
 All seven identity fields are mandatory, canonical and locked together with the backend and memory plan. Source commit and digest are nonzero lowercase 40/64-hex identifiers; other fields are bounded lowercase ASCII tokens, not semantic version or target-triple validation. These identifiers are user-supplied assertions, not trusted provenance or actual ABI compatibility. Schema 1 and 2 remain byte-compatible. The sync preview is a read-only preflight: it verifies the exact lock, complete registry marker and cached artifact bytes; it never downloads, writes an activation record, sets executable permissions or launches a compiler. Success does not imply materialization, authenticity or enforcement. Missing/corrupt content or metadata fails closed. Schema 3 remains non-executable pending a qualified adapter.
+
+## Environment architecture
+
+See [Nix/venv-inspired environment design](docs/environment-design.md) for proposed profiles, immutable shared cache, explicit activation trust and verification obligations.
 
 ## Roadmap
 Full versioned TOML, durable transactions and recovery, authenticated pinned toolchain resolution, artifact-to-lock binding, native executable discovery, offline sync, named profiles, shell activation, main CLI aliases, optional Nix/Mise providers and real isolation. Schema-2 locks already bind requested stack/continuation/heap32 budgets; memory ABI fingerprints, actual backend enforcement and native guest conformance remain future work. Compiler-native analysis remains backend-owned. See [shared Ref32 proposal](https://github.com/atto-lang/atto-common-source/pull/26) and [conformance](https://github.com/atto-lang/atto-platform-conformance).
