@@ -17,6 +17,10 @@ pub fn run(root: &Path, program: &OsStr, args: &[OsString]) -> io::Result<ExitSt
     }
     let manifest = super::lock::read_manifest(root)?;
     super::lock::verify_snapshot(root, &manifest)?;
+    // Never silently run a requested memory profile without an enforcement adapter.
+    if manifest.memory.is_some() {
+        return Err(super::invalid("profile execution requires a verified backend enforcement adapter"));
+    }
     super::inspect(root, &manifest.name)?;
     // No ambient environment, no PATH lookup, no project startup script.
     // This does not restrict file, network or child-process access.

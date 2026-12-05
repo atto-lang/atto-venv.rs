@@ -62,3 +62,76 @@ fn manifest(name: &str) -> String { format!("schema = 1\n\n[environment]\nname =
     assert_eq!(fs::read(&p).unwrap(),b"existing\n");
     assert_eq!(fs::read_dir(&t.0).unwrap().count(),1);
 }
+
+#[test]
+fn profile_schema_preserves_all_requested_budgets_in_lock() {
+    use atto_venv_cli::{init_profile, profile::{Backend,Plan}};
+    for b in Backend::ALL {
+        let t=Temp::new();
+        let p=Plan::new(b,65536,131072,4294967296).unwrap();
+        init_profile(&t.0,"verification",p).unwrap();
+        let text=fs::read_to_string(t.0.join("atto.env.toml")).unwrap();
+        let m=Manifest::parse(&text).unwrap();
+        assert_eq!(m.memory,Some(p));
+        assert_eq!(m,Manifest::parse(&text.replace('\n',"\r\n")).unwrap());
+        lock(&t.0).unwrap();
+        assert_eq!(fs::read_to_string(t.0.join("atto.env.lock")).unwrap(),
+            format!("atto-env-lock-v2\nname=verification\nmode=virtual\n{p}"));
+        verify_lock(&t.0).unwrap();
+    }
+}
+#[test]
+fn profile_drift_and_schema_downgrade_are_rejected() {
+    use atto_venv_cli::{init_profile, profile::{Backend,Plan}};
+    let t=Temp::new();
+    init_profile(&t.0,"verification",Plan::new(Backend::Llvm,1,2,3).unwrap()).unwrap();
+    lock(&t.0).unwrap();
+    let mf=t.0.join("atto.env.toml"); let lf=t.0.join("atto.env.lock");
+    let original=fs::read_to_string(&mf).unwrap(); let locked=fs::read(&lf).unwrap();
+    for changed in [
+        original.replace("llvm","forge"),
+        original.replace("stack_bytes = 1","stack_bytes = 2"),
+        original.replace("continuation_bytes = 2","continuation_bytes = 3"),
+        original.replace("heap32_bytes = 3","heap32_bytes = 4"),
+        manifest("verification"),
+    ] {
+        fs::write(&mf,changed).unwrap();
+        assert!(verify_lock(&t.0).is_err());
+        assert!(lock(&t.0).is_err());
+        assert_eq!(fs::read(&lf).unwrap(),locked);
+    }
+    fs::write(&mf,original).unwrap();
+    for i in 0..locked.len() {
+        let mut b=locked.clone(); b[i]^=1; fs::write(&lf,b).unwrap();
+        assert!(verify_lock(&t.0).is_err(),"byte {i}");
+    }
+    fs::write(&lf,locked).unwrap(); verify_lock(&t.0).unwrap();
+}
+
+#[test]
+fn toolchain_lock_binds_every_field_and_preserves_legacy_versions() {
+    use atto_venv_cli::{init_toolchain, profile::{Backend,Plan}, toolchain::Pin};
+    let pin=Pin::new("1.2.3",&"a".repeat(40),&"b".repeat(64),"x86_64-unknown-linux-gnu","wasm32-unknown-unknown","runtime-v1","ref32-v1").unwrap();
+    for backend in Backend::ALL {
+        let t=Temp::new(); let plan=Plan::new(backend,1,2,3).unwrap();
+        init_toolchain(&t.0,"verification",plan,&pin).unwrap();
+        lock(&t.0).unwrap(); verify_lock(&t.0).unwrap();
+        let mf=t.0.join("atto.env.toml"); let lf=t.0.join("atto.env.lock");
+        let original=fs::read_to_string(&mf).unwrap(); let locked=fs::read(&lf).unwrap();
+        let m=Manifest::parse(&original).unwrap(); assert_eq!(m.memory,Some(plan)); assert_eq!(m.toolchain,Some(pin.clone()));
+        assert_eq!(m,Manifest::parse(&original.replace('\n',"\r\n")).unwrap());
+        assert_eq!(String::from_utf8(locked.clone()).unwrap(),format!("atto-env-lock-v3\nname=verification\nmode=virtual\n{plan}{}",pin.snapshot()));
+        for (a,b) in [("1.2.3","1.2.4"),("runtime-v1","runtime-v2"),("ref32-v1","ref32-v2"),("x86_64-unknown-linux-gnu","aarch64-apple-darwin"),("wasm32-unknown-unknown","wasm32-wasi")] {
+            fs::write(&mf,original.replace(a,b)).unwrap(); assert!(verify_lock(&t.0).is_err()); assert_eq!(fs::read(&lf).unwrap(),locked);
+        }
+        let downgrade=original.split("\n[toolchain]").next().unwrap().replace("schema = 3","schema = 2");
+        fs::write(&mf,downgrade).unwrap(); assert!(verify_lock(&t.0).is_err());
+        fs::write(&mf,&original).unwrap(); verify_lock(&t.0).unwrap();
+    }
+}
+#[test]
+fn impossible_toolchain_without_memory_cannot_encode() {
+    use atto_venv_cli::toolchain::Pin;
+    let pin=Pin::new("1.2.3",&"a".repeat(40),&"b".repeat(64),"host","target","runtime-v1","ref32-v1").unwrap();
+    assert!(Manifest{name:"verification".into(),memory:None,toolchain:Some(pin)}.snapshot().is_err());
+}

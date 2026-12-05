@@ -1,7 +1,5 @@
 name: Native Rust qualification
-on:
-  push:
-  pull_request:
+on: [push, pull_request]
 permissions:
   contents: read
 jobs:
@@ -9,34 +7,28 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            toolchain: stable
-          - os: macos-latest
-            toolchain: stable
-          - os: windows-latest
-            toolchain: stable
-          - os: ubuntu-latest
-            toolchain: "1.78.0"
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        toolchain: [stable, "1.78.0"]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
-    env:
-      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - name: Install Rust toolchain
         run: rustup toolchain install ${{ matrix.toolchain }} --profile minimal
       - name: Record source and toolchain
         run: |
           git rev-parse HEAD
-          git rev-parse HEAD^{tree}
-          rustc --version
-          cargo --version
+          git rev-parse "HEAD^{tree}"
+          rustc +${{ matrix.toolchain }} --version
+          cargo +${{ matrix.toolchain }} --version
+      - name: Prefetch locked dependencies
+        run: cargo +${{ matrix.toolchain }} fetch --locked
       - name: Run Rust tests
-        run: cargo test --locked --offline
+        run: cargo +${{ matrix.toolchain }} test --locked --offline
       - name: Build native executable
-        run: cargo build --locked --offline
+        run: cargo +${{ matrix.toolchain }} build --locked --offline
       - name: Check package installation
-        run: cargo install --path . --locked --offline --root install-check
+        run: cargo +${{ matrix.toolchain }} install --path . --locked --offline --root install-check

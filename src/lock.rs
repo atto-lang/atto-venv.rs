@@ -1,11 +1,11 @@
-//! Strict schema-1 metadata snapshot, not a dependency resolver.
+//! Strict versioned metadata snapshot, not a dependency resolver.
 use super::{invalid, is_link, validate_name};
 use std::{fs, io::{self, Read, Write}, path::Path, sync::atomic::{AtomicU64, Ordering}};
 const MAX_BYTES: usize = 4096;
 static NEXT: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Manifest { pub name: String }
+pub struct Manifest { pub name: String, pub memory: Option<super::profile::Plan>, pub toolchain: Option<super::toolchain::Pin> }
 
 impl Manifest {
     // Deliberately a documented canonical TOML subset. Do not silently ignore
@@ -14,23 +14,42 @@ impl Manifest {
         if text.len() > MAX_BYTES { return Err(invalid("manifest too large")); }
         let normalized = text.replace("\r\n", "\n");
         let mut lines = normalized.lines();
-        if lines.next() != Some("schema = 1") || lines.next() != Some("") || lines.next() != Some("[environment]") {
-            return Err(invalid("unsupported manifest schema or layout"));
+        let schema = match lines.next() {
+            Some("schema = 1") => 1,
+            Some("schema = 2") => 2,
+            Some("schema = 3") => 3,
+            _ => return Err(invalid("unsupported manifest schema")),
+        };
+        if lines.next() != Some("") || lines.next() != Some("[environment]") {
+            return Err(invalid("unsupported manifest layout"));
         }
         let name = lines.next().and_then(|s| s.strip_prefix("name = \"")).and_then(|s| s.strip_suffix('"')).ok_or_else(|| invalid("missing canonical environment name"))?;
         validate_name(name)?;
-        if lines.next() != Some("mode = \"virtual\"") || lines.next().is_some() {
-            return Err(invalid("unsupported environment mode or manifest fields"));
+        if lines.next() != Some("mode = \"virtual\"") {
+            return Err(invalid("unsupported environment mode"));
         }
-        Ok(Self { name: name.to_owned() })
+        let (memory, toolchain) = match schema {
+            3 => (Some(super::profile_binding::parse(lines.by_ref().take(6))?), Some(super::toolchain::Pin::parse(lines)?)),
+            2 => (Some(super::profile_binding::parse(lines)?), None),
+            _ => {
+                if lines.next().is_some() { return Err(invalid("unsupported manifest fields")); }
+                (None, None)
+            }
+        };
+        Ok(Self { name: name.to_owned(), memory, toolchain })
     }
     pub fn snapshot(&self) -> io::Result<String> {
         validate_name(&self.name)?;
-        Ok(format!("atto-env-lock-v1\nname={}\nmode=virtual\nresolution=unmaterialized\n", self.name))
+        Ok(match (self.memory, &self.toolchain) {
+            (None, None) => format!("atto-env-lock-v1\nname={}\nmode=virtual\nresolution=unmaterialized\n", self.name),
+            (Some(plan), None) => format!("atto-env-lock-v2\nname={}\nmode=virtual\n{}", self.name, plan),
+            (Some(plan), Some(pin)) => format!("atto-env-lock-v3\nname={}\nmode=virtual\n{}{}", self.name, plan, pin.snapshot()),
+            (None, Some(_)) => return Err(invalid("toolchain pin requires a memory profile")),
+        })
     }
 }
 
-fn read_bounded(path: &Path) -> io::Result<String> {
+pub(crate) fn read_bounded(path: &Path) -> io::Result<String> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file() || is_link(&meta) || meta.len() > MAX_BYTES as u64 { return Err(invalid("expected bounded regular metadata file")); }
     let mut data = Vec::new();
