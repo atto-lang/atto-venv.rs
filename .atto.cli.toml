@@ -1,0 +1,15 @@
+schema_version = "1"
+
+[package]
+name = "atto-env"
+version = "0.1.0"
+kind = "cli"
+description = "Project-local environment lifecycle for AttoLang"
+license = "UNLICENSED"
+
+[package.repository]
+vcs = "git"
+url = "https://github.com/atto-lang/atto-venv.rs"
+
+[cli]
+name = "atto-env"
