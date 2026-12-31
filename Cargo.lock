@@ -3,6 +3,13 @@
 version = 3
 
 [[package]]
+name = "atto-env"
+version = "0.1.0"
+dependencies = [
+ "atto-venv-cli",
+]
+
+[[package]]
 name = "atto-venv-cli"
 version = "0.1.0"
 dependencies = [

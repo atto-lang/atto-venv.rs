@@ -6,9 +6,14 @@ rust-version = "1.78"
 description = "Project-local environment lifecycle for AttoLang"
 publish = false
 
+[workspace]
+members = [".", "cli"]
+
+# Compatibility root binary: the standard CLI crate lives in cli/ and the
+# root target refers to the same source without duplicating it.
 [[bin]]
 name = "atto-env"
-path = "src/main.rs"
+path = "cli/src/main.rs"
 
 [dependencies]
 sha2 = "=0.10.9"
